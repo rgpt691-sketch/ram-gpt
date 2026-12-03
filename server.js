@@ -39,22 +39,24 @@ function parseDataUrl(dataUrl) {
   return { mime: m[1], base64: m[2] };
 }
 
-async function resolveSupportedImageModels() {
-  const envModels = [process.env.HF_IMAGE_MODEL, process.env.HF_EDIT_MODEL].filter(Boolean);
-  const fallbackList = [
-    ...envModels,
-    "black-forest-labs/FLUX.1-schnell",
-    "stabilityai/stable-diffusion-3.5-large",
-    "black-forest-labs/FLUX.1-dev"
+function getCandidateModels() {
+  const envModels = [process.env.HF_EDIT_MODEL, process.env.HF_IMAGE_MODEL].filter(Boolean);
+  return [
+    ...new Set([
+      ...envModels,
+      "black-forest-labs/FLUX.1-schnell",
+      "stabilityai/stable-diffusion-3.5-large",
+      "black-forest-labs/FLUX.1-dev"
+    ])
   ];
-  return [...new Set(fallbackList)];
 }
 
-async function callHFModel(model, prompt) {
+async function callHFModel(model, prompt, imageDataUrl) {
   const token = process.env.HF_TOKEN;
+  const parsed = parseDataUrl(imageDataUrl);
   const errors = [];
 
-  // Try /v1/images/generations on router
+  // 1. Router v1/images/generations
   try {
     const v1Resp = await fetch("https://router.huggingface.co/v1/images/generations", {
       method: "POST",
@@ -83,15 +85,23 @@ async function callHFModel(model, prompt) {
     errors.push(`v1: ${e.message}`);
   }
 
-  // Try /hf-inference/models/<model> on router
+  // 2. Router hf-inference endpoint (with image if attached)
   try {
+    const bodyPayload = parsed
+      ? {
+          inputs: prompt,
+          image: parsed.base64,
+          parameters: { prompt, strength: 0.75 }
+        }
+      : { inputs: prompt };
+
     const resp = await fetch(`https://router.huggingface.co/hf-inference/models/${model}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ inputs: prompt })
+      body: JSON.stringify(bodyPayload)
     });
 
     if (resp.ok) {
@@ -116,21 +126,21 @@ async function callHFModel(model, prompt) {
 
 async function editOrGenerateWithHF(prompt, imageDataUrl) {
   const token = process.env.HF_TOKEN;
-  if (!token) throw new Error("HF_TOKEN set nahi hai.");
+  if (!token) throw new Error("HF_TOKEN missing hai.");
 
-  const parsed = parseDataUrl(imageDataUrl);
   const cleanPrompt = String(prompt || "").trim();
+  const hasImg = Boolean(parseDataUrl(imageDataUrl));
 
-  const finalPrompt = parsed
-    ? `${cleanPrompt || "Redesign and enhance this photo"}. Creative redesigned artwork inspired by uploaded image (${parsed.mime}), glowing neon effects, crisp lighting, sharp focus`
+  const finalPrompt = hasImg
+    ? `${cleanPrompt || "Edit and enhance this photo"}. Edited photo version with improved colors, sharp details, clean lighting`
     : cleanPrompt;
 
-  const models = await resolveSupportedImageModels();
-  let lastError = "Hugging Face image generation/editing failed";
+  const models = getCandidateModels();
+  let lastError = "Hugging Face image edit/generation failed";
 
   for (const model of models) {
     try {
-      return await callHFModel(model, finalPrompt);
+      return await callHFModel(model, finalPrompt, imageDataUrl);
     } catch (err) {
       lastError = err.message;
     }
@@ -232,35 +242,31 @@ app.post("/api/chat", async (req, res) => {
       : null;
 
     if (isImageRequest(lastText, Boolean(attachedImgPart))) {
-      if (process.env.HF_TOKEN) {
-        try {
-          const promptToUse =
-            lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
-              ? lastText
-              : "Enhance and redesign this image with vibrant neon colors, crisp lighting, and high detail";
+      if (!process.env.HF_TOKEN) {
+        return res.json({ reply: "HF_TOKEN set nahi hai, isliye photo edit nahi ho pa rahi." });
+      }
+      try {
+        const promptToUse =
+          lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
+            ? lastText
+            : "Edit and enhance this photo with crisp lighting and vibrant colors";
 
-          const imageDataUrl = await editOrGenerateWithHF(
-            promptToUse,
-            attachedImgPart?.image_url?.url || null
-          );
+        const imageDataUrl = await editOrGenerateWithHF(
+          promptToUse,
+          attachedImgPart?.image_url?.url || null
+        );
 
-          return res.json({
-            reply: attachedImgPart
-              ? "Lo bhai! Tumhari photo ke hisab se edit/design karke nayi image bana di hai 🔥🎨"
-              : "Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨",
-            imageUrl: imageDataUrl
-          });
-        } catch (hfErr) {
-          console.error("HF image error:", hfErr.message);
-          const fallbackReply = await askChatModel([
-            ...messages,
-            {
-              role: "user",
-              content: `User asked to generate/edit an image ("${lastText || "redesign photo"}"), and Hugging Face returned: ${hfErr.message}. Explain clearly in friendly Hinglish what to check on Hugging Face (token permission "Make calls to Inference Providers" or supported image model) and give a crisp image prompt they can use.`
-            }
-          ]);
-          return res.json({ reply: fallbackReply });
-        }
+        return res.json({
+          reply: attachedImgPart
+            ? "Lo bhai, photo edit karke bhej di hai 🔥"
+            : "Lo bhai, image bana di hai 🔥",
+          imageUrl: imageDataUrl
+        });
+      } catch (hfErr) {
+        console.error("HF image error:", hfErr.message);
+        return res.json({
+          reply: `Photo edit fail hua: ${hfErr.message}`
+        });
       }
     }
 
