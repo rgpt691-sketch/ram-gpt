@@ -99,7 +99,7 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
   }
 
   const finalPrompt = parsed
-    ? `${prompt}. Edited and redesigned high-detail image based on uploaded photo, vibrant lighting, sharp focus`
+    ? `${prompt}. Enhanced edited photo based on uploaded photo, vibrant neon lighting, sharp detail`
     : prompt;
   return generateWithHF(finalPrompt);
 }
@@ -114,28 +114,26 @@ app.post("/api/chat", async (req, res) => {
       return res.status(503).json({ error: "AI_API_KEY missing hai." });
     }
 
-    const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
     const lastText = typeof lastUserMsg?.content === "string"
       ? lastUserMsg.content
       : Array.isArray(lastUserMsg?.content)
-        ? lastUserMsg.content.filter(p => p.type === "text").map(p => p.text).join(" ")
+        ? lastUserMsg.content.filter((p) => p.type === "text").map((p) => p.text).join(" ")
         : "";
 
     const attachedImgPart = Array.isArray(lastUserMsg?.content)
-      ? lastUserMsg.content.find(p => p.type === "image_url" && p.image_url?.url)
+      ? lastUserMsg.content.find((p) => p.type === "image_url" && p.image_url?.url)
       : null;
 
-    const wantsPhotoEditOrGen =
-      Boolean(attachedImgPart && /(edit|एडिट|design|डिज़ाइन|behtar|बेहतर|badal|बदल|bana|बना|style|स्टाइल|rang|रंग|filter|फ़िल्टर|change|modify|fix)/i.test(lastText || "edit photo")) ||
-      /(generate image|create image|image bana|इमेज बना|फ़ोटो बना|photo bana|tasveer bana|wallpaper bana|logo bana|photo edit|edit photo|फ़ोटो एडिट|draw a|make an image)/i.test(lastText);
+    const wantsGenOnly = /(generate image|create image|image bana|इमेज बना|फ़ोटो बना|photo bana|tasveer bana|wallpaper bana|logo bana|draw a|make an image)/i.test(lastText);
 
-    if (wantsPhotoEditOrGen) {
-      if (!process.env.HF_TOKEN) {
-        return res.status(400).json({ error: "HF_TOKEN set nahi hai, isliye image edit/generate nahi ho pa raha." });
-      }
+    if ((attachedImgPart || wantsGenOnly) && process.env.HF_TOKEN) {
       try {
+        const promptToUse = lastText && !/Is photo\/screen ko dhyan se dekho/i.test(lastText)
+          ? lastText
+          : "Enhance and redesign this image with vibrant neon colors, crisp lighting, and high detail";
         const imageDataUrl = await editOrGenerateWithHF(
-          lastText || "Enhance and redesign this photo with vibrant lighting and crisp detail",
+          promptToUse,
           attachedImgPart?.image_url?.url || null
         );
         return res.json({
@@ -152,21 +150,20 @@ app.post("/api/chat", async (req, res) => {
     const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
     const system = {
       role: "system",
-      content: "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Never claim you cannot edit or generate images when HF image tools are configured; keep responses friendly, clear, and well-formatted."
+      content: "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Keep responses clear and friendly."
     };
 
-    const clean = messages.slice(-20).map(m => {
+    const clean = messages.slice(-20).map((m) => {
       const role = m.role === "assistant" ? "assistant" : "user";
       if (typeof m.content === "string") {
         return { role, content: m.content.slice(0, 30000) };
       }
       if (Array.isArray(m.content)) {
-        const textParts = m.content.map(p => {
-          if (p.type === "text") return String(p.text || "");
-          if (p.type === "image_url") return "[User ne ek photo attach ki hai]";
-          return "";
-        }).filter(Boolean).join("\n");
-        return { role, content: textParts.slice(0, 30000) || "Attachment sent" };
+        const textParts = m.content
+          .map((p) => (p.type === "text" ? String(p.text || "") : ""))
+          .filter(Boolean)
+          .join("\n");
+        return { role, content: textParts.slice(0, 30000) || "Message sent" };
       }
       return { role, content: String(m.content || "").slice(0, 30000) };
     });
