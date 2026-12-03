@@ -25,7 +25,6 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Helper: Generate image via Hugging Face Inference API using HF_TOKEN
 async function generateWithHF(prompt) {
   const token = process.env.HF_TOKEN;
   if (!token) throw new Error("HF_TOKEN Render environment mein set nahi hai.");
@@ -76,43 +75,56 @@ app.post("/api/chat", async (req, res) => {
         ? lastUserMsg.content.filter(p => p.type === "text").map(p => p.text).join(" ")
         : "";
 
-    // Check if user wants image generation / photo edit directly in chat
-    const wantsImage = /(generate|create|banao|bana do|draw|edit photo|photo edit|image bana|tasveer|wallpaper|logo bana)/i.test(lastText);
-    if (wantsImage && process.env.HF_TOKEN) {
+    const hasImageInTurn = Array.isArray(lastUserMsg?.content) &&
+      lastUserMsg.content.some(p => p.type === "image_url" && p.image_url?.url);
+
+    // Generate / edit image via HF when user explicitly asks for image generation/editing
+    const wantsImageGen = /(generate image|create image|image bana|tasveer bana|wallpaper bana|logo bana|draw a|make an image)/i.test(lastText);
+    if (wantsImageGen && process.env.HF_TOKEN) {
       try {
         const imageDataUrl = await generateWithHF(lastText);
         return res.json({
-          reply: `Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨`,
+          reply: `Lo bhai! Tumhare kehne ke hisab se image taiyar kar di hai 🔥🎨`,
           imageUrl: imageDataUrl
         });
       } catch (hfErr) {
-        console.error("HF inline image error:", hfErr.message);
-        // Fallback to normal chat if HF fails
+        console.error("HF image error:", hfErr.message);
       }
     }
 
     const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
     const system = {
       role: "system",
-      content: `You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Add light humor and good vibes where appropriate, keep explanations super clear, and format tables or code neatly using Markdown.`
+      content: `You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). When a user shares a photo or screenshot, examine it carefully and give helpful, clear answers about what is in the image. Never say "I cannot view images" when an image is provided.`
     };
 
-    const clean = messages.slice(-25).map(m => {
+    const clean = messages.slice(-20).map(m => {
       const role = m.role === "assistant" ? "assistant" : "user";
       if (typeof m.content === "string") {
         return { role, content: m.content.slice(0, 30000) };
       }
       if (Array.isArray(m.content)) {
-        // Convert multimodal array to text description if model doesn't support vision directly
-        const textParts = m.content.map(p => {
-          if (p.type === "text") return String(p.text || "");
-          if (p.type === "image_url") return "[User ne ek photo/screen share bheja hai]";
-          return "";
-        }).filter(Boolean).join("\n");
-        return { role, content: textParts.slice(0, 30000) || "Attachment sent" };
+        const formattedParts = m.content.map(p => {
+          if (p.type === "image_url" && p.image_url?.url) {
+            return {
+              type: "image_url",
+              image_url: { url: String(p.image_url.url).slice(0, 12000000) }
+            };
+          }
+          return {
+            type: "text",
+            text: String(p.text || "Please inspect this attached image.").slice(0, 30000)
+          };
+        });
+        return { role, content: formattedParts };
       }
       return { role, content: String(m.content || "").slice(0, 30000) };
     });
+
+    // Use vision-capable model automatically when an image is attached
+    const modelToUse = hasImageInTurn
+      ? (process.env.VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct")
+      : (process.env.AI_MODEL || "openai/gpt-oss-20b");
 
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
@@ -121,7 +133,7 @@ app.post("/api/chat", async (req, res) => {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: process.env.AI_MODEL || "openai/gpt-oss-20b",
+        model: modelToUse,
         messages: [system, ...clean],
         temperature: 0.75
       })
