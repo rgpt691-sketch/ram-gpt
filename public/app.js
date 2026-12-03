@@ -3,14 +3,15 @@
   const SESSION_KEY = "ram_gpt_session_v1";
   const HISTORY_KEY = "ram_gpt_history_v1";
 
-  let history = [];
+  let history = []; // { role, content: string, imageUrl?: string }
   let currentChatId = null;
   let inactivityTimer = null;
   let isSending = false;
 
-  // Speech state with chunk tracking for Stop / Resume
+  // Speech state
   let speechChunks = [];
   let speechChunkIndex = 0;
+  let speechToken = 0; // purane utterance ke events ignore karne ke liye
   let isSpeaking = false;
   let isSpeechPaused = false;
   let activeSpeechText = "";
@@ -32,7 +33,9 @@
   const resumeSoundBtn = $("resumeSoundBtn") || $("resumeVoiceBtn");
 
   let pendingImageDataUrl = null;
+  let previewEl = null;
 
+  // ---------- Helpers ----------
   function safeParse(raw, fallback) {
     try {
       return raw ? JSON.parse(raw) : fallback;
@@ -41,13 +44,56 @@
     }
   }
 
+  // localStorage full ho jaye to app crash na ho
+  function safeSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function safeRemove(key) {
+    try {
+      localStorage.removeItem(key);
+    } catch (_e) {}
+  }
+
+  function safeGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  // Storage mein sirf text jata hai; bhaari base64 images nahi
+  function messagesForStorage(list) {
+    return list.map((m) => {
+      const out = { role: m.role, content: m.content };
+      if (m.imageUrl && !String(m.imageUrl).startsWith("data:")) out.imageUrl = m.imageUrl;
+      else if (m.imageUrl) out.hadImage = true;
+      return out;
+    });
+  }
+
   function detectLanguageCode(text) {
     const t = String(text || "");
     if (/[\u0980-\u09FF]/.test(t)) return "bn-IN";
     if (/[\u0900-\u097F]/.test(t)) return "hi-IN";
-    return "hi-IN";
+    return "en-IN";
   }
 
+  function wantsImageGeneration(text) {
+    const t = String(text || "").toLowerCase();
+    return (
+      /(image|photo|picture|pic|tasveer|tasvir|फोटो|तस्वीर|इमेज)\s.*(bana|banao|banado|bana do|generate|create|draw|बना)/i.test(t) ||
+      /(generate|create|draw|make|bana|banao)\s.*(image|photo|picture|pic|tasveer|tasvir|फोटो|तस्वीर|इमेज)/i.test(t)
+    );
+  }
+
+  // ---------- Speech ----------
   function splitTextForSpeech(text) {
     const clean = String(text || "")
       .replace(/```[\s\S]*?```/g, " ")
@@ -82,10 +128,9 @@
   }
 
   function stopSpeechCompletely(resetIndex = false) {
+    speechToken += 1;
     try {
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
     } catch (_e) {}
     isSpeaking = false;
     isSpeechPaused = false;
@@ -104,6 +149,9 @@
       return;
     }
 
+    speechToken += 1;
+    const myToken = speechToken;
+
     const chunkText = speechChunks[speechChunkIndex];
     isSpeaking = true;
     isSpeechPaused = false;
@@ -113,25 +161,14 @@
     utter.lang = detectLanguageCode(chunkText);
     utter.rate = 1.0;
 
-    utter.onend = () => {
-      if (isSpeechPaused) return;
+    const next = () => {
+      if (myToken !== speechToken || isSpeechPaused) return; // purana event, ignore
       speechChunkIndex += 1;
-      if (speechChunkIndex < speechChunks.length) {
-        speakFromCurrentChunk();
-      } else {
-        stopSpeechCompletely(true);
-      }
+      if (speechChunkIndex < speechChunks.length) speakFromCurrentChunk();
+      else stopSpeechCompletely(true);
     };
-
-    utter.onerror = () => {
-      if (isSpeechPaused) return;
-      speechChunkIndex += 1;
-      if (speechChunkIndex < speechChunks.length) {
-        speakFromCurrentChunk();
-      } else {
-        stopSpeechCompletely(true);
-      }
-    };
+    utter.onend = next;
+    utter.onerror = next;
 
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utter);
@@ -151,89 +188,85 @@
     if (!isSpeaking && !isSpeechPaused) return;
     isSpeechPaused = true;
     isSpeaking = false;
+    speechToken += 1;
     try {
-      if (window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
     } catch (_e) {}
     updateSoundPopupUI();
   }
 
   function resumeSpeechFromChunk() {
     if (!speechChunks.length) {
-      const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
-      const txt = typeof lastAssistant?.content === "string" ? lastAssistant.content : activeSpeechText;
+      const txt = getLastAssistantText() || activeSpeechText;
       if (txt) startSpeech(txt);
       return;
     }
-    if (speechChunkIndex >= speechChunks.length) {
-      speechChunkIndex = 0;
-    }
+    if (speechChunkIndex >= speechChunks.length) speechChunkIndex = 0;
     speakFromCurrentChunk();
   }
 
   function getLastAssistantText() {
     for (let i = history.length - 1; i >= 0; i -= 1) {
-      if (history[i].role === "assistant") {
-        if (typeof history[i].content === "string") return history[i].content;
-        if (Array.isArray(history[i].content)) {
-          return history[i].content
-            .filter((p) => p.type === "text")
-            .map((p) => p.text)
-            .join(" ");
-        }
+      if (history[i].role === "assistant" && typeof history[i].content === "string") {
+        return history[i].content;
       }
     }
-    return "Namaste bhai, main RAM GPT hoon!";
+    return "Namaste, main RAM AI hoon!";
   }
 
+  // ---------- Session / History ----------
   function archiveCurrentChatToHistory() {
     if (!Array.isArray(history) || !history.length) return;
-    const all = safeParse(localStorage.getItem(HISTORY_KEY), []);
+    const all = safeParse(safeGet(HISTORY_KEY), []);
     const id = currentChatId || "chat-" + Date.now();
     currentChatId = id;
 
     const firstUser = history.find((x) => x.role === "user");
-    const titleText =
-      typeof firstUser?.content === "string"
-        ? firstUser.content
-        : Array.isArray(firstUser?.content)
-          ? firstUser.content.find((p) => p.type === "text")?.text || "Saved chat"
-          : "Saved chat";
+    const titleText = firstUser?.content || "Saved chat";
 
     const item = {
       id,
       title: String(titleText).slice(0, 48) || "Chat",
       updated: Date.now(),
-      messages: history
+      messages: messagesForStorage(history)
     };
 
     const idx = all.findIndex((x) => x.id === id);
     if (idx >= 0) all[idx] = item;
     else all.unshift(item);
 
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(all.slice(0, 60)));
+    // Jagah kam pade to purani chats kaat do
+    let list = all.slice(0, 60);
+    while (list.length && !safeSet(HISTORY_KEY, JSON.stringify(list))) {
+      list = list.slice(0, Math.floor(list.length / 2));
+    }
+  }
+
+  function clearPreview() {
+    pendingImageDataUrl = null;
+    if (photoInput) photoInput.value = "";
+    if (previewEl) previewEl.style.display = "none";
   }
 
   function clearActiveChatView() {
     stopSpeechCompletely(true);
     history = [];
     currentChatId = null;
-    pendingImageDataUrl = null;
-    localStorage.removeItem(SESSION_KEY);
+    clearPreview();
+    safeRemove(SESSION_KEY);
     if (messagesEl) messagesEl.innerHTML = "";
     if (welcomeEl) welcomeEl.classList.remove("hidden");
   }
 
   function saveSession(lastActive = Date.now()) {
     if (!history.length && !currentChatId) {
-      localStorage.removeItem(SESSION_KEY);
+      safeRemove(SESSION_KEY);
       return;
     }
-    localStorage.setItem(
+    safeSet(
       SESSION_KEY,
       JSON.stringify({
-        history,
+        history: messagesForStorage(history),
         chatId: currentChatId,
         lastActive
       })
@@ -244,7 +277,7 @@
     clearTimeout(inactivityTimer);
     if (!history.length) return;
     inactivityTimer = setTimeout(() => {
-      const s = safeParse(localStorage.getItem(SESSION_KEY), null);
+      const s = safeParse(safeGet(SESSION_KEY), null);
       const lastActive = s?.lastActive || 0;
       if (history.length && Date.now() - lastActive >= ONE_MIN) {
         archiveCurrentChatToHistory();
@@ -258,8 +291,9 @@
     scheduleOneMinuteClear();
   }
 
+  // ---------- UI ----------
   function appendMessageBubble(role, text, imageUrl = null) {
-    if (!messagesEl) return;
+    if (!messagesEl) return null;
     if (welcomeEl) welcomeEl.classList.add("hidden");
 
     const row = document.createElement("div");
@@ -271,8 +305,9 @@
     if (imageUrl) {
       const img = document.createElement("img");
       img.src = imageUrl;
-      img.alt = "Attached or generated image";
+      img.alt = "Image";
       img.style.maxWidth = "260px";
+      img.style.width = "100%";
       img.style.borderRadius = "12px";
       img.style.display = "block";
       img.style.marginBottom = text ? "8px" : "0";
@@ -288,6 +323,7 @@
     row.appendChild(bubble);
     messagesEl.appendChild(row);
     messagesEl.scrollTop = messagesEl.scrollHeight;
+    return row;
   }
 
   function renderMessages() {
@@ -300,35 +336,97 @@
     if (welcomeEl) welcomeEl.classList.add("hidden");
 
     for (const msg of history) {
-      if (typeof msg.content === "string") {
-        appendMessageBubble(msg.role, msg.content, msg.imageUrl || null);
-      } else if (Array.isArray(msg.content)) {
-        const txt = msg.content
-          .filter((p) => p.type === "text")
-          .map((p) => p.text)
-          .join(" ");
-        const imgPart = msg.content.find((p) => p.type === "image_url" && p.image_url?.url);
-        appendMessageBubble(msg.role, txt, imgPart?.image_url?.url || msg.imageUrl || null);
-      }
+      const text = msg.hadImage ? `📷 ${msg.content || ""}`.trim() : msg.content;
+      appendMessageBubble(msg.role, text, msg.imageUrl || null);
     }
   }
 
+  // Photo preview (HTML mein kuch add karne ki zaroorat nahi)
+  function ensurePreview() {
+    if (previewEl || !promptInput) return;
+    previewEl = document.createElement("div");
+    previewEl.id = "imagePreview";
+    previewEl.style.cssText =
+      "display:none;align-items:center;gap:8px;padding:6px 10px;margin:4px 0;font-size:13px;";
+
+    const thumb = document.createElement("img");
+    thumb.style.cssText = "width:48px;height:48px;object-fit:cover;border-radius:8px;";
+    thumb.alt = "Preview";
+
+    const label = document.createElement("span");
+    label.textContent = "Photo attached";
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "✕";
+    remove.setAttribute("aria-label", "Photo hatao");
+    remove.style.cssText = "border:0;background:transparent;cursor:pointer;font-size:16px;";
+    remove.addEventListener("click", clearPreview);
+
+    previewEl.append(thumb, label, remove);
+    const anchor = promptInput.parentElement || promptInput;
+    anchor.parentElement
+      ? anchor.parentElement.insertBefore(previewEl, anchor)
+      : anchor.insertBefore(previewEl, promptInput);
+  }
+
+  function showPreview(dataUrl) {
+    ensurePreview();
+    if (!previewEl) return;
+    previewEl.querySelector("img").src = dataUrl;
+    previewEl.style.display = "flex";
+  }
+
+  // Photo chhoti karo taaki request bhaari na ho
+  function resizeImage(file, maxSide = 1280, quality = 0.85) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("read failed"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => resolve(reader.result); // resize fail ho to original
+        img.onload = () => {
+          const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+          const w = Math.round(img.width * scale);
+          const h = Math.round(img.height * scale);
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
   function checkOneMinuteReturn() {
-    const s = safeParse(localStorage.getItem(SESSION_KEY), null);
+    const s = safeParse(safeGet(SESSION_KEY), null);
     if (!s || !Array.isArray(s.history) || !s.history.length) return;
 
+    history = s.history;
+    currentChatId = s.chatId || null;
     const elapsed = Date.now() - (s.lastActive || 0);
+
     if (elapsed <= ONE_MIN) {
-      history = s.history;
-      currentChatId = s.chatId || null;
       renderMessages();
       scheduleOneMinuteClear();
     } else {
-      history = s.history;
-      currentChatId = s.chatId || null;
       archiveCurrentChatToHistory();
       clearActiveChatView();
     }
+  }
+
+  // ---------- Sending ----------
+  async function postJson(url, body) {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json().catch(() => ({}));
+    return { ok: resp.ok, data };
   }
 
   async function handleSend() {
@@ -338,56 +436,65 @@
     if (!rawText && !imgToSend) return;
 
     isSending = true;
+    if (sendBtn) sendBtn.disabled = true;
     if (promptInput) promptInput.value = "";
-    pendingImageDataUrl = null;
-    if (photoInput) photoInput.value = "";
+    clearPreview();
     if (attachMenu) attachMenu.classList.add("hidden");
 
-    const userContent = imgToSend
-      ? [
-          { type: "text", text: rawText || "Is photo ko edit karo" },
-          { type: "image_url", image_url: { url: imgToSend } }
-        ]
-      : rawText || "Is photo ko edit karo";
+    const userText = rawText || "Is photo ko describe karo";
+    const generate = !imgToSend && wantsImageGeneration(rawText);
 
-    history.push({ role: "user", content: userContent });
-    appendMessageBubble("user", rawText || "Photo attached", imgToSend);
+    history.push({ role: "user", content: userText, imageUrl: imgToSend || undefined });
+    appendMessageBubble("user", userText, imgToSend);
     touchSession();
 
+    const placeholder = appendMessageBubble(
+      "assistant",
+      generate ? "Image ban rahi hai..." : "Soch raha hoon..."
+    );
+
     try {
-      const resp = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: history })
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        const errMsg = data.error || "Request failed";
-        history.push({ role: "assistant", content: errMsg });
-        appendMessageBubble("assistant", errMsg);
+      let reply;
+      let imageUrl = null;
+
+      if (generate) {
+        const { ok, data } = await postJson("/api/image", { prompt: rawText });
+        if (!ok) {
+          reply = data.error || "Image nahi ban payi.";
+        } else {
+          reply = "Ye lo teri image!";
+          imageUrl = data.imageUrl || null;
+        }
       } else {
-        const replyText = data.reply || "Done bhai!";
-        history.push({
-          role: "assistant",
-          content: replyText,
-          imageUrl: data.imageUrl || null
-        });
-        appendMessageBubble("assistant", replyText, data.imageUrl || null);
+        const payload = {
+          messages: history.map((m) => ({ role: m.role, content: m.content })),
+          image: imgToSend || undefined
+        };
+        const { ok, data } = await postJson("/api/chat", payload);
+        reply = ok ? data.reply || "Done!" : data.error || "Request failed";
       }
-      touchSession();
+
+      if (placeholder) placeholder.remove();
+      history.push({ role: "assistant", content: reply, imageUrl: imageUrl || undefined });
+      appendMessageBubble("assistant", reply, imageUrl);
     } catch (_err) {
+      if (placeholder) placeholder.remove();
       const netMsg = "Network error, ek baar phir try karo.";
       history.push({ role: "assistant", content: netMsg });
       appendMessageBubble("assistant", netMsg);
-      touchSession();
     } finally {
+      touchSession();
       isSending = false;
+      if (sendBtn) sendBtn.disabled = false;
     }
   }
 
   function startMicInput() {
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (!SpeechRec) {
+      alert("Is browser mein mic support nahi hai. Chrome use karo.");
+      return;
+    }
     try {
       const rec = new SpeechRec();
       rec.lang = "hi-IN";
@@ -401,11 +508,15 @@
           promptInput.focus();
         }
       };
+      rec.onerror = () => {};
       rec.start();
     } catch (_e) {}
   }
 
+  // ---------- Events ----------
   function bindEvents() {
+    ensurePreview();
+
     if (sendBtn) {
       sendBtn.addEventListener("click", (e) => {
         e.preventDefault();
@@ -440,15 +551,17 @@
     }
 
     if (photoInput) {
-      photoInput.addEventListener("change", () => {
+      photoInput.addEventListener("change", async () => {
         const file = photoInput.files && photoInput.files[0];
         if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          pendingImageDataUrl = typeof reader.result === "string" ? reader.result : null;
-          if (attachMenu) attachMenu.classList.add("hidden");
-        };
-        reader.readAsDataURL(file);
+        if (!file.type.startsWith("image/")) return;
+        try {
+          pendingImageDataUrl = await resizeImage(file);
+          showPreview(pendingImageDataUrl);
+        } catch (_e) {
+          pendingImageDataUrl = null;
+        }
+        if (attachMenu) attachMenu.classList.add("hidden");
       });
     }
 
@@ -462,13 +575,9 @@
     if (listenBtn) {
       listenBtn.addEventListener("click", (e) => {
         e.preventDefault();
-        if (isSpeaking) {
-          pauseSpeechAtChunk();
-        } else if (isSpeechPaused) {
-          resumeSpeechFromChunk();
-        } else {
-          startSpeech(getLastAssistantText());
-        }
+        if (isSpeaking) pauseSpeechAtChunk();
+        else if (isSpeechPaused) resumeSpeechFromChunk();
+        else startSpeech(getLastAssistantText());
       });
     }
 
@@ -488,7 +597,7 @@
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
-        saveSession(Date.now());
+        if (history.length) saveSession(Date.now());
       } else {
         checkOneMinuteReturn();
       }
