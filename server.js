@@ -33,7 +33,7 @@ function parseDataUrl(dataUrl) {
 
 async function generateWithHF(prompt) {
   const token = process.env.HF_TOKEN;
-  if (!token) throw new Error("HF_TOKEN Render environment mein set nahi hai.");
+  if (!token) throw new Error("HF_TOKEN set nahi hai.");
 
   const models = [
     process.env.HF_IMAGE_MODEL || "black-forest-labs/FLUX.1-schnell",
@@ -65,13 +65,13 @@ async function generateWithHF(prompt) {
 
 async function editOrGenerateWithHF(prompt, imageDataUrl) {
   const token = process.env.HF_TOKEN;
-  if (!token) throw new Error("HF_TOKEN Render environment mein set nahi hai.");
+  if (!token) throw new Error("HF_TOKEN set nahi hai.");
 
   const parsed = parseDataUrl(imageDataUrl);
   if (parsed) {
     const editModels = [
-      process.env.HF_EDIT_MODEL || "stabilityai/stable-diffusion-xl-base-1.0",
-      "timbrooks/instruct-pix2pix"
+      process.env.HF_EDIT_MODEL || "timbrooks/instruct-pix2pix",
+      "stabilityai/stable-diffusion-xl-base-1.0"
     ];
     for (const model of editModels) {
       try {
@@ -83,7 +83,7 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
           },
           body: JSON.stringify({
             inputs: parsed.base64,
-            parameters: { prompt, strength: 0.65 }
+            parameters: { prompt, strength: 0.7 }
           })
         });
         if (resp.ok) {
@@ -93,15 +93,15 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
           return `data:${contentType};base64,${base64}`;
         }
       } catch (_err) {
-        // Fallback to text-to-image below
+        // Fallback to image generation below
       }
     }
   }
 
-  const fallbackPrompt = parsed
-    ? `${prompt}. Enhanced edited photo based on user's uploaded picture, high detail, sharp lighting`
+  const finalPrompt = parsed
+    ? `${prompt}. Edited and redesigned high-detail image based on uploaded photo, vibrant lighting, sharp focus`
     : prompt;
-  return generateWithHF(fallbackPrompt);
+  return generateWithHF(finalPrompt);
 }
 
 app.post("/api/chat", async (req, res) => {
@@ -111,7 +111,7 @@ app.post("/api/chat", async (req, res) => {
       return res.status(400).json({ error: "messages array is required" });
     }
     if (!process.env.AI_API_KEY) {
-      return res.status(503).json({ error: "AI_API_KEY missing hai. Render environment mein add karo." });
+      return res.status(503).json({ error: "AI_API_KEY missing hai." });
     }
 
     const lastUserMsg = [...messages].reverse().find(m => m.role === "user");
@@ -126,10 +126,13 @@ app.post("/api/chat", async (req, res) => {
       : null;
 
     const wantsPhotoEditOrGen =
-      Boolean(attachedImgPart && /(edit|badal|badlo|design|behtar|banado|bana do|style|color|rang|filter|change|modify|fix)/i.test(lastText || "edit photo")) ||
-      /(generate image|create image|image bana|tasveer bana|wallpaper bana|logo bana|photo edit|edit photo|draw a|make an image)/i.test(lastText);
+      Boolean(attachedImgPart && /(edit|एडिट|design|डिज़ाइन|behtar|बेहतर|badal|बदल|bana|बना|style|स्टाइल|rang|रंग|filter|फ़िल्टर|change|modify|fix)/i.test(lastText || "edit photo")) ||
+      /(generate image|create image|image bana|इमेज बना|फ़ोटो बना|photo bana|tasveer bana|wallpaper bana|logo bana|photo edit|edit photo|फ़ोटो एडिट|draw a|make an image)/i.test(lastText);
 
-    if (wantsPhotoEditOrGen && process.env.HF_TOKEN) {
+    if (wantsPhotoEditOrGen) {
+      if (!process.env.HF_TOKEN) {
+        return res.status(400).json({ error: "HF_TOKEN set nahi hai, isliye image edit/generate nahi ho pa raha." });
+      }
       try {
         const imageDataUrl = await editOrGenerateWithHF(
           lastText || "Enhance and redesign this photo with vibrant lighting and crisp detail",
@@ -137,19 +140,19 @@ app.post("/api/chat", async (req, res) => {
         );
         return res.json({
           reply: attachedImgPart
-            ? "Lo bhai! Tumhari photo ke hisab se edit/design karke nayi image bana di hai 🔥🎨"
-            : "Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨",
+            ? "लो भाई! तुम्हारी फ़ोटो के हिसाब से एडिट और डिज़ाइन करके नई इमेज बना दी है 🔥🎨"
+            : "लो भाई! तुम्हारे प्रॉम्प्ट के हिसाब से इमेज तैयार कर दी है 🔥🎨",
           imageUrl: imageDataUrl
         });
       } catch (hfErr) {
-        console.error("HF edit/gen error:", hfErr.message);
+        return res.status(502).json({ error: `Hugging Face error: ${hfErr.message}` });
       }
     }
 
     const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
     const system = {
       role: "system",
-      content: "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Help clearly with photo editing ideas, prompts, code, and everyday chat."
+      content: "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Never claim you cannot edit or generate images when HF image tools are configured; keep responses friendly, clear, and well-formatted."
     };
 
     const clean = messages.slice(-20).map(m => {
@@ -186,10 +189,10 @@ app.post("/api/chat", async (req, res) => {
       return res.status(response.status).json({ error: data.error?.message || "AI provider request failed" });
     }
 
-    res.json({ reply: data.choices?.[0]?.message?.content || "Arre yaar, jawab ban nahi paya. Ek baar phir try karo!" });
+    res.json({ reply: data.choices?.[0]?.message?.content || "अरे यार, जवाब बन नहीं पाया। एक बार फिर ट्राई करो!" });
   } catch (err) {
     console.error("chat error:", err);
-    res.status(500).json({ error: "Server error. Thodi der mein phir try karo." });
+    res.status(500).json({ error: "Server error. थोड़ी देर में फिर ट्राई करो।" });
   }
 });
 
