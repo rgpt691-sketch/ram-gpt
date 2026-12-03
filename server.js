@@ -62,7 +62,7 @@ async function callHFModel(model, prompt) {
     typeof errData.error === "string"
       ? errData.error
       : errData.message || `HF Error (${resp.status})`;
-  throw new Error(msg);
+  throw new Error(`${model}: ${msg}`);
 }
 
 async function editOrGenerateWithHF(prompt, imageDataUrl) {
@@ -73,17 +73,20 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
   const cleanPrompt = String(prompt || "").trim();
 
   const finalPrompt = parsed
-    ? `${cleanPrompt || "Redesign and enhance this photo"}. Creative photo edit/redesign inspired by uploaded image (${parsed.mime}), vibrant lighting, sharp details, high quality`
+    ? `${cleanPrompt || "Redesign and enhance this photo"}. Redesigned high-detail artwork inspired by uploaded image (${parsed.mime}), glowing neon effects, crisp lighting, sharp focus`
     : cleanPrompt;
 
-  const models = [
-    process.env.HF_IMAGE_MODEL || "black-forest-labs/FLUX.1-schnell",
-    "stabilityai/stable-diffusion-3.5-large",
-    "black-forest-labs/FLUX.1-dev"
+  const candidateModels = [
+    process.env.HF_IMAGE_MODEL,
+    "Qwen/Qwen-Image-2.1",
+    "black-forest-labs/FLUX.1-dev",
+    "black-forest-labs/FLUX.1-schnell"
   ].filter(Boolean);
 
+  const uniqueModels = [...new Set(candidateModels)];
+
   let lastError = "Hugging Face image generation/editing failed";
-  for (const model of models) {
+  for (const model of uniqueModels) {
     try {
       return await callHFModel(model, finalPrompt);
     } catch (err) {
@@ -98,7 +101,7 @@ function isImageRequest(text, hasImage) {
   const genPattern =
     /(generate image|create image|image bana|इमेज बना|फ़ोटो बना|फोटो बना|photo bana|tasveer bana|wallpaper bana|logo bana|draw a|make an image)/i;
   const editPattern =
-    /(edit|एडिट|design|डिज़ाइन|डिजाइन|behtar|बेहतर|badal|बदल|bana|बना|style|स्टाइल|rang|रंग|filter|फ़िल्टर|change|modify|fix|sudhar|सुधार)/i;
+    /(edit|एडिट|design|डिज़ाइन|डिजाइन|behtar|बेहतर|badal|बदल|bana|बना|style|स्टाइल|rang|रंग|filter|फ़िल्टर|change|modify|fix|sudhar|सुधार|karo)/i;
 
   if (genPattern.test(cleanText)) return true;
   if (hasImage) {
@@ -143,7 +146,7 @@ app.post("/api/chat", async (req, res) => {
         const promptToUse =
           lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
             ? lastText
-            : "Enhance and redesign this image with vibrant colors, crisp lighting, and high detail";
+            : "Enhance and redesign this image with vibrant neon colors, crisp lighting, and high detail";
 
         const imageDataUrl = await editOrGenerateWithHF(
           promptToUse,
@@ -152,8 +155,8 @@ app.post("/api/chat", async (req, res) => {
 
         return res.json({
           reply: attachedImgPart
-            ? "लो भाई! तुम्हारी फ़ोटो के हिसाब से एडिट/डिज़ाइन करके नई इमेज बना दी है 🔥🎨"
-            : "लो भाई! तुम्हारे प्रॉम्प्ट के हिसाब से इमेज तैयार कर दी है 🔥🎨",
+            ? "Lo bhai! Tumhari photo ke hisab se edit/design karke nayi image bana di hai 🔥🎨"
+            : "Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨",
           imageUrl: imageDataUrl
         });
       } catch (hfErr) {
