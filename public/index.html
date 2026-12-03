@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#101010">
+  <title>RAM AI</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><div class="brand-mark">R</div><span>RAM AI</span><button class="icon-btn close-side" id="closeSidebar" aria-label="Close menu">×</button></div>
+      <button class="new-chat" id="newChat">＋ <span>New chat</span></button>
+      <div class="side-label">YOUR SPACE</div>
+      <button class="side-item active" data-view="chat">◉ <span>Chat</span></button>
+      <button class="side-item" data-view="image">✧ <span>Image studio</span><em>AI</em></button>
+      <button class="side-item" data-view="code">⌘ <span>Coding assistant</span></button>
+      <div class="sidebar-bottom"><div class="online-dot"></div><span id="serverStatus">Checking server…</span></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><button class="icon-btn menu-btn" id="openSidebar" aria-label="Open menu">☰</button><div class="top-title">RAM AI <span class="model-pill">Assistant</span></div><button class="icon-btn" id="clearChat" title="Clear chat">＋</button></header>
+      <section class="content" id="chatView">
+        <div class="welcome" id="welcome">
+          <div class="hero-orb"><div class="orb-core">R</div></div>
+          <p class="eyebrow">YOUR AI, YOUR WAY</p>
+          <h1>What can I help<br><span>you with today?</span></h1>
+          <p class="sub">Ask anything. Build something brilliant.</p>
+          <div class="suggestions">
+            <button class="suggestion" data-prompt="Explain C++ pointers with a simple example">⌘ <span><b>Learn to code</b><small>Explain C++ pointers</small></span></button>
+            <button class="suggestion" data-prompt="Help me plan and build an Android app from scratch">▣ <span><b>Build an app</b><small>Plan a project step by step</small></span></button>
+            <button class="suggestion" data-prompt="Give me 5 creative ideas for a futuristic game">✧ <span><b>Get creative</b><small>Ideas for a new game</small></span></button>
+            <button class="suggestion" data-prompt="Explain artificial intelligence in simple Hindi">◌ <span><b>Understand anything</b><small>Simple Hindi explanation</small></span></button>
+          </div>
+        </div>
+        <div class="messages" id="messages" aria-live="polite"></div>
+      </section>
+      <section class="tool-view hidden" id="imageView">
+        <div class="tool-heading"><div class="tool-icon">✧</div><h2>Image studio</h2><p>Describe an image and RAM AI will request a generation from your configured provider.</p></div>
+        <textarea id="imagePrompt" placeholder="A cinematic futuristic city at sunset…"></textarea>
+        <button class="primary-btn" id="generateImage">Generate image <span>↗</span></button>
+        <div id="imageResult" class="image-result"></div>
+      </section>
+      <section class="tool-view hidden" id="codeView">
+        <div class="tool-heading"><div class="tool-icon">⌘</div><h2>Coding assistant</h2><p>Ask RAM AI to explain, write, debug, or improve code in your preferred language.</p></div>
+        <div class="code-chips"><button data-code="C++">C++</button><button data-code="Java">Java</button><button data-code="Python">Python</button><button data-code="HTML/CSS/JS">HTML / CSS / JS</button><button data-code="Kotlin">Kotlin</button></div>
+        <textarea id="codePrompt" placeholder="Describe what you want to build or paste your code…"></textarea>
+        <button class="primary-btn" id="askCode">Ask RAM AI <span>↗</span></button>
+      </section>
+      <footer class="composer-wrap" id="composerWrap">
+        <div class="composer">
+          <textarea id="prompt" rows="1" placeholder="Message RAM AI…" aria-label="Message RAM AI"></textarea>
+          <div class="composer-actions"><div class="left-actions"><button class="mini-btn" id="voiceBtn" title="Voice input">🎙</button><span class="hint">AI can make mistakes. Verify important information.</span></div><button class="send-btn" id="sendBtn" aria-label="Send message">↑</button></div>
+        </div>
+      </footer>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
