@@ -1,13 +1,167 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#08090d"><title>RAM GPT</title><link rel="stylesheet" href="/styles.css"></head>
-<body><div class="app-shell">
-<aside class="sidebar" id="sidebar"><div class="brand"><div class="brand-mark">R</div><span>RAM GPT</span><button class="icon-btn close-side" id="closeSidebar" aria-label="Close menu">×</button></div><button class="new-chat" id="newChat"><span class="plus-glyph">＋</span><span>New chat</span></button><div class="side-label">YOUR SPACE</div><button class="side-item active" data-view="chat"><span class="side-ico chat-ico">◉</span><span>Chat</span></button><button class="side-item" data-view="image"><span class="side-ico image-ico">✧</span><span>Image studio</span><em>AI</em></button><button class="side-item" data-view="code"><span class="side-ico code-ico">⌘</span><span>Coding assistant</span></button><div class="side-label history-label">YOUR CHATS</div><div id="historyList" class="history-list"></div><div class="sidebar-bottom"><span class="online-dot"></span><span id="serverStatus">Connecting…</span></div></aside>
-<main class="main"><header class="topbar"><button class="icon-btn menu-btn" id="openSidebar" aria-label="Open menu">☰</button><div class="top-title"><span class="mini-brand">R</span><b>RAM GPT</b><span class="model-pill">Assistant</span></div><button class="top-assistant" id="openAssistant" aria-label="Start live AI assistant"><span class="assistant-top-orb">✦</span><span class="assistant-top-label">AI Assistant</span></button><button class="icon-btn top-new" id="topNewChat" aria-label="New chat">＋</button></header>
-<section class="content" id="chatView"><div class="welcome" id="welcome"><div class="hero-orb"><div class="orb-core">R</div></div><p class="eyebrow">YOUR AI, YOUR WAY</p><h1>What can I help<br><span>you with today?</span></h1><p class="sub">Ask anything. Build something brilliant.</p><div class="suggestions"><button class="suggestion" data-prompt="Explain C++ pointers with a simple example"><span class="suggestion-icon s-code">⌘</span><span><b>Learn to code</b><small>Explain C++ pointers</small></span></button><button class="suggestion" data-prompt="Help me plan and build an Android app from scratch"><span class="suggestion-icon s-app">▣</span><span><b>Build an app</b><small>Plan a project step by step</small></span></button><button class="suggestion" data-prompt="Give me 5 creative ideas for a futuristic game"><span class="suggestion-icon s-creative">✧</span><span><b>Get creative</b><small>Ideas for a new game</small></span></button><button class="suggestion" data-prompt="Explain artificial intelligence in simple Hindi"><span class="suggestion-icon s-learn">◌</span><span><b>Understand anything</b><small>Simple Hindi explanation</small></span></button></div></div><div class="messages" id="messages" aria-live="polite"></div></section>
-<section class="tool-view hidden" id="imageView"><div class="tool-heading"><div class="tool-icon">✧</div><h2>Image studio</h2><p>Create images with the image model configured on your AI provider.</p></div><textarea id="imagePrompt" placeholder="Describe the image you want…"></textarea><button class="primary-btn" id="generateImage">Generate image ↗</button><div id="imageResult" class="image-result"></div></section>
-<section class="tool-view hidden" id="codeView"><div class="tool-heading"><div class="tool-icon">⌘</div><h2>Coding assistant</h2><p>Explain, write, debug, or improve code with RAM GPT.</p></div><div class="code-chips"><button data-code="C++">C++</button><button data-code="Java">Java</button><button data-code="Python">Python</button><button data-code="HTML/CSS/JS">HTML / CSS / JS</button><button data-code="Kotlin">Kotlin</button></div><textarea id="codePrompt" placeholder="Describe what you want to build or paste your code…"></textarea><button class="primary-btn" id="askCode">Ask RAM GPT ↗</button></section>
-<footer class="composer-wrap" id="composerWrap"><div id="attachmentTray" class="attachment-tray"></div><div class="composer"><input type="file" id="fileInput" hidden multiple accept="image/*,video/*,.txt,.md,.csv,.json,.pdf,.doc,.docx"><input type="file" id="cameraInput" hidden accept="image/*" capture="environment"><button class="plus-btn" id="attachBtn" title="Add photos and files">＋</button><textarea id="prompt" rows="1" placeholder="Message RAM GPT…" aria-label="Message RAM GPT"></textarea><div class="composer-actions"><div class="left-actions"><button class="mini-btn mic-btn" id="voiceBtn" title="Dictate message" aria-label="Dictate message">🎙</button><span class="hint">AI can make mistakes. Verify important information.</span></div><div class="right-actions"><button class="live-mini" id="liveVoiceBtn" title="Start live voice">◖))</button><button class="send-btn" id="sendBtn" aria-label="Send message">↑</button></div></div></div></footer></main>
-<aside class="assistant-panel" id="assistantPanel" aria-hidden="true"><div class="assistant-head"><div><span class="assistant-orb">R</span><b>RAM GPT Assistant</b><small><i></i><span id="assistantStatus">Ready to talk</span></small></div><button class="icon-btn" id="hideAssistant" title="Hide assistant">×</button></div><div class="assistant-body"><div class="live-visual" id="liveVisual"><div class="live-rings"><span></span><span></span><span></span><b>R</b></div></div><div class="live-status" id="liveStatus">Tap Start talking to begin</div><div class="panel-transcript" id="panelTranscript">Your spoken conversation will appear here.</div></div><div class="assistant-controls"><button class="live-start" id="startLive">● Start talking</button><button class="live-stop" id="stopLive" disabled>■ End</button></div><button class="panel-collapse" id="collapseAssistant">Hide assistant</button></aside>
-<div class="attach-menu hidden" id="attachMenu"><button data-attach="camera">▣ <span>Camera</span></button><button data-attach="photos">▧ <span>Photos</span></button><button data-attach="files">♧ <span>Files</span></button><button data-attach="video">▶ <span>Videos</span></button></div><div class="mobile-scrim" id="scrim"></div>
-<div class="live-overlay hidden" id="liveOverlay"><div class="live-overlay-head"><button class="icon-btn" id="closeLiveOverlay">×</button><span>RAM GPT <small>VOICE</small></span><span class="live-indicator">● LIVE</span></div><div class="overlay-orb"><div class="overlay-orb-core">R</div></div><h2 id="overlayLiveStatus">Ready when you are</h2><p id="overlayTranscript">Tap the microphone and start speaking.</p><div class="overlay-controls"><button id="overlayMic" class="overlay-mic">🎙</button><button id="overlayEnd" class="overlay-end">End</button></div><small class="voice-disclaimer">Voice input and spoken replies use your browser's speech services.</small></div>
-</div><script src="/app.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#08090d">
+  <title>RAM GPT</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">R</div>
+      <span>RAM GPT</span>
+      <button class="icon-btn close-side" id="closeSidebar" aria-label="Close menu">×</button>
+    </div>
+    <button class="new-chat" id="newChat"><span class="plus-glyph">＋</span><span>New chat</span></button>
+    <div class="side-label">YOUR SPACE</div>
+    <button class="side-item active" data-view="chat"><span class="side-ico chat-ico">◉</span><span>Chat</span></button>
+    <button class="side-item" data-view="image"><span class="side-ico image-ico">✧</span><span>Image studio</span><em>AI</em></button>
+    <button class="side-item" data-view="code"><span class="side-ico code-ico">⌘</span><span>Coding assistant</span></button>
+    <div class="side-label history-label">YOUR CHATS</div>
+    <div id="historyList" class="history-list"></div>
+    <div class="sidebar-bottom"><span class="online-dot"></span><span id="serverStatus">Connecting…</span></div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="openSidebar" aria-label="Open menu">☰</button>
+      <div class="top-title"><span class="mini-brand">R</span><b>RAM GPT</b><span class="model-pill">Dost AI</span></div>
+      <button class="top-assistant" id="openAssistant" aria-label="Start live AI assistant">
+        <span class="assistant-top-orb">✦</span>
+        <span class="assistant-top-label">AI Assistant</span>
+      </button>
+      <button class="icon-btn top-new" id="topNewChat" aria-label="New chat">＋</button>
+    </header>
+
+    <section class="content" id="chatView">
+      <div class="welcome" id="welcome">
+        <div class="hero-orb"><div class="orb-core">R</div></div>
+        <p class="eyebrow">YOUR AI, YOUR WAY</p>
+        <h1>What can I help<br><span>you with today?</span></h1>
+        <p class="sub">Bolo yaar! Baat karni hai, photo/video bhejna hai ya image banwani hai?</p>
+        <div class="suggestions">
+          <button class="suggestion" data-prompt="Bhai ek mast cyberpunk bike wallpaper bana do">
+            <span class="suggestion-icon s-creative">✧</span>
+            <span><b>Image & Edit</b><small>Generate cool AI images</small></span>
+          </button>
+          <button class="suggestion" data-prompt="Mujhe Android app banana sikhado step by step">
+            <span class="suggestion-icon s-app">▣</span>
+            <span><b>Build an app</b><small>Step-by-step dostana guide</small></span>
+          </button>
+          <button class="suggestion" data-prompt="C++ pointers aasan bhasha mein samjhao">
+            <span class="suggestion-icon s-code">⌘</span>
+            <span><b>Learn to code</b><small>Simple & clear examples</small></span>
+          </button>
+          <button class="suggestion" data-prompt="Koi majedaar baat ya thoda fun trivia sunao">
+            <span class="suggestion-icon s-learn">◌</span>
+            <span><b>Dostana gupshup</b><small>Chill baat & smart help</small></span>
+          </button>
+        </div>
+      </div>
+      <div class="messages" id="messages" aria-live="polite"></div>
+    </section>
+
+    <section class="tool-view hidden" id="imageView">
+      <div class="tool-heading">
+        <div class="tool-icon">✧</div>
+        <h2>Image studio</h2>
+        <p>Apne Hugging Face token se naye images banao ya photo ideas try karo.</p>
+      </div>
+      <textarea id="imagePrompt" placeholder="Describe the image you want…"></textarea>
+      <button class="primary-btn" id="generateImage">Generate image ↗</button>
+      <div id="imageResult" class="image-result"></div>
+    </section>
+
+    <section class="tool-view hidden" id="codeView">
+      <div class="tool-heading">
+        <div class="tool-icon">⌘</div>
+        <h2>Coding assistant</h2>
+        <p>Explain, write, debug, or improve code with RAM GPT.</p>
+      </div>
+      <div class="code-chips">
+        <button data-code="C++">C++</button>
+        <button data-code="Java">Java</button>
+        <button data-code="Python">Python</button>
+        <button data-code="HTML/CSS/JS">HTML / CSS / JS</button>
+        <button data-code="Kotlin">Kotlin</button>
+      </div>
+      <textarea id="codePrompt" placeholder="Describe what you want to build or paste your code…"></textarea>
+      <button class="primary-btn" id="askCode">Ask RAM GPT ↗</button>
+    </section>
+
+    <footer class="composer-wrap" id="composerWrap">
+      <div id="attachmentTray" class="attachment-tray"></div>
+      <div class="composer">
+        <input type="file" id="fileInput" hidden multiple accept="image/*,video/*,.txt,.md,.csv,.json,.pdf,.doc,.docx">
+        <input type="file" id="cameraInput" hidden accept="image/*" capture="environment">
+        <button class="plus-btn" id="attachBtn" title="Add photos, videos, files or share screen">＋</button>
+        <textarea id="prompt" rows="1" placeholder="Message RAM GPT…" aria-label="Message RAM GPT"></textarea>
+        <div class="composer-actions">
+          <div class="left-actions">
+            <button class="mini-btn mic-btn" id="voiceBtn" title="Dictate message" aria-label="Dictate message">🎙</button>
+            <span class="hint">AI can make mistakes. Verify important information.</span>
+          </div>
+          <div class="right-actions">
+            <button class="live-mini" id="liveVoiceBtn" title="Start live voice">◖))</button>
+            <button class="send-btn" id="sendBtn" aria-label="Send message">↑</button>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <aside class="assistant-panel" id="assistantPanel" aria-hidden="true">
+    <div class="assistant-head">
+      <div>
+        <span class="assistant-orb">R</span>
+        <b>RAM GPT Assistant</b>
+        <small><i></i><span id="assistantStatus">Ready to talk</span></small>
+      </div>
+      <button class="icon-btn" id="hideAssistant" title="Hide assistant">×</button>
+    </div>
+    <div class="assistant-body">
+      <div class="live-visual" id="liveVisual">
+        <div class="live-rings"><span></span><span></span><span></span><b>R</b></div>
+      </div>
+      <div class="live-status" id="liveStatus">Tap Start talking to begin</div>
+      <div class="panel-transcript" id="panelTranscript">Your spoken conversation will appear here.</div>
+    </div>
+    <div class="assistant-controls">
+      <button class="live-start" id="startLive">● Start talking</button>
+      <button class="live-stop" id="stopLive" disabled>■ End</button>
+    </div>
+    <button class="panel-collapse" id="collapseAssistant">Hide assistant</button>
+  </aside>
+
+  <div class="attach-menu hidden" id="attachMenu">
+    <button data-attach="camera">📷 <span>Camera</span></button>
+    <button data-attach="photos">🖼️ <span>Photos</span></button>
+    <button data-attach="video">🎬 <span>Videos</span></button>
+    <button data-attach="files">📎 <span>Files</span></button>
+    <button data-attach="screen">🖥️ <span>Screen share</span></button>
+  </div>
+
+  <div class="mobile-scrim" id="scrim"></div>
+
+  <div class="live-overlay hidden" id="liveOverlay">
+    <div class="live-overlay-head">
+      <button class="icon-btn" id="closeLiveOverlay">×</button>
+      <span>RAM GPT <small>VOICE</small></span>
+      <span class="live-indicator">● LIVE</span>
+    </div>
+    <div class="overlay-orb"><div class="overlay-orb-core">R</div></div>
+    <h2 id="overlayLiveStatus">Ready when you are</h2>
+    <p id="overlayTranscript">Tap the microphone and start speaking.</p>
+    <div class="overlay-controls">
+      <button id="overlayMic" class="overlay-mic">🎙</button>
+      <button id="overlayEnd" class="overlay-end">End</button>
+    </div>
+    <small class="voice-disclaimer">Voice input and spoken replies use your browser's speech services.</small>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
