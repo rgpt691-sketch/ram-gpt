@@ -36,6 +36,13 @@
       <button class="icon-btn top-new" id="topNewChat" aria-label="New chat">＋</button>
     </header>
 
+    <div class="speech-popup hidden" id="speechPopup" role="status" aria-live="polite">
+      <span class="speech-dot"></span>
+      <span id="speechPopupText">RAM GPT bol raha hai…</span>
+      <button type="button" class="speech-toggle-btn" id="toggleSpeechBtn">Stop</button>
+      <button type="button" class="speech-close-btn" id="closeSpeechBtn" aria-label="Close voice popup">×</button>
+    </div>
+
     <section class="content" id="chatView">
       <div class="welcome" id="welcome">
         <div class="hero-orb"><div class="orb-core">R</div></div>
@@ -137,6 +144,10 @@
   </aside>
 
   <div class="attach-menu hidden" id="attachMenu">
+    <div class="attach-menu-top">
+      <span>Add & Share</span>
+      <button type="button" class="attach-close-btn" id="closeAttachMenu" aria-label="Close attachment menu">×</button>
+    </div>
     <button data-attach="camera">📷 <span>Camera</span></button>
     <button data-attach="photos">🖼️ <span>Photos</span></button>
     <button data-attach="video">🎬 <span>Videos</span></button>
