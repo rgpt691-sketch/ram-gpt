@@ -26,6 +26,9 @@
   const openAttachBtn = $("openAttachBtn") || $("attachBtn") || $("plusBtn");
   const closeAttachBtn = $("closeAttachMenu");
   const photoInput = $("photoInput");
+  const videoInput = $("videoInput");
+  const photoBtn = $("photoBtn");
+  const videoBtn = $("videoBtn");
   const micBtn = $("micBtn");
   const listenBtn = $("listenBtn") || $("voiceBtn");
   const soundPopup = $("soundPopup") || $("voicePopup");
@@ -245,6 +248,7 @@
   function clearPreview() {
     pendingImageDataUrl = null;
     if (photoInput) photoInput.value = "";
+    if (videoInput) videoInput.value = "";
     if (previewEl) previewEl.style.display = "none";
   }
 
@@ -401,6 +405,53 @@
     });
   }
 
+  // Video se ek frame nikalo (AI video seedha nahi dekh sakta, frame dekh sakta hai)
+  function grabVideoFrame(file, maxSide = 1280, quality = 0.85) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      const done = (fn, val) => {
+        URL.revokeObjectURL(url);
+        fn(val);
+      };
+      video.onerror = () => done(reject, new Error("video load failed"));
+      video.onloadeddata = () => {
+        const t = Math.min(1, (video.duration || 1) / 2);
+        video.currentTime = t;
+      };
+      video.onseeked = () => {
+        const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        done(resolve, canvas.toDataURL("image/jpeg", quality));
+      };
+      video.src = url;
+    });
+  }
+
+  async function handlePickedFile(file) {
+    if (!file) return;
+    try {
+      if (file.type.startsWith("image/")) {
+        pendingImageDataUrl = await resizeImage(file);
+      } else if (file.type.startsWith("video/")) {
+        pendingImageDataUrl = await grabVideoFrame(file);
+      } else {
+        return;
+      }
+      showPreview(pendingImageDataUrl);
+    } catch (_e) {
+      pendingImageDataUrl = null;
+      alert("Ye file open nahi ho payi. Doosri file try karo.");
+    }
+    if (attachMenu) attachMenu.classList.add("hidden");
+  }
+
   function checkOneMinuteReturn() {
     const s = safeParse(safeGet(SESSION_KEY), null);
     if (!s || !Array.isArray(s.history) || !s.history.length) return;
@@ -515,7 +566,9 @@
 
   // ---------- Events ----------
   function bindEvents() {
-    ensurePreview();
+    try {
+      ensurePreview();
+    } catch (_e) {}
 
     if (sendBtn) {
       sendBtn.addEventListener("click", (e) => {
@@ -550,19 +603,24 @@
       });
     }
 
-    if (photoInput) {
-      photoInput.addEventListener("change", async () => {
-        const file = photoInput.files && photoInput.files[0];
-        if (!file) return;
-        if (!file.type.startsWith("image/")) return;
-        try {
-          pendingImageDataUrl = await resizeImage(file);
-          showPreview(pendingImageDataUrl);
-        } catch (_e) {
-          pendingImageDataUrl = null;
-        }
-        if (attachMenu) attachMenu.classList.add("hidden");
+    // Menu ke buttons -> file picker kholo
+    if (photoBtn && photoInput) {
+      photoBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        photoInput.click();
       });
+    }
+    if (videoBtn && videoInput) {
+      videoBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        videoInput.click();
+      });
+    }
+    if (photoInput) {
+      photoInput.addEventListener("change", () => handlePickedFile(photoInput.files && photoInput.files[0]));
+    }
+    if (videoInput) {
+      videoInput.addEventListener("change", () => handlePickedFile(videoInput.files && videoInput.files[0]));
     }
 
     if (micBtn) {
