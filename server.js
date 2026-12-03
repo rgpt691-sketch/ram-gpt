@@ -39,10 +39,22 @@ function parseDataUrl(dataUrl) {
   return { mime: m[1], base64: m[2] };
 }
 
+async function resolveSupportedImageModels() {
+  const envModels = [process.env.HF_IMAGE_MODEL, process.env.HF_EDIT_MODEL].filter(Boolean);
+  const fallbackList = [
+    ...envModels,
+    "black-forest-labs/FLUX.1-schnell",
+    "stabilityai/stable-diffusion-3.5-large",
+    "black-forest-labs/FLUX.1-dev"
+  ];
+  return [...new Set(fallbackList)];
+}
+
 async function callHFModel(model, prompt) {
   const token = process.env.HF_TOKEN;
+  const errors = [];
 
-  // 1. Try Hugging Face Router v1/images/generations
+  // Try /v1/images/generations on router
   try {
     const v1Resp = await fetch("https://router.huggingface.co/v1/images/generations", {
       method: "POST",
@@ -61,40 +73,45 @@ async function callHFModel(model, prompt) {
     if (v1Resp.ok) {
       const v1Data = await v1Resp.json().catch(() => ({}));
       const item = v1Data?.data?.[0];
-      if (item?.b64_json) {
-        return `data:image/png;base64,${item.b64_json}`;
-      }
-      if (item?.url) {
-        return item.url;
-      }
+      if (item?.b64_json) return `data:image/png;base64,${item.b64_json}`;
+      if (item?.url) return item.url;
+    } else {
+      const err1 = await v1Resp.json().catch(() => ({}));
+      errors.push(`v1(${v1Resp.status}): ${err1.error || err1.message || "failed"}`);
     }
-  } catch (_v1Err) {
-    // Fall through to hf-inference endpoint
+  } catch (e) {
+    errors.push(`v1: ${e.message}`);
   }
 
-  // 2. Fallback to hf-inference model endpoint
-  const resp = await fetch(`https://router.huggingface.co/hf-inference/models/${model}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ inputs: prompt })
-  });
+  // Try /hf-inference/models/<model> on router
+  try {
+    const resp = await fetch(`https://router.huggingface.co/hf-inference/models/${model}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ inputs: prompt })
+    });
 
-  if (resp.ok) {
-    const arrayBuf = await resp.arrayBuffer();
-    const base64 = Buffer.from(arrayBuf).toString("base64");
-    const contentType = resp.headers.get("content-type") || "image/png";
-    return `data:${contentType};base64,${base64}`;
+    if (resp.ok) {
+      const arrayBuf = await resp.arrayBuffer();
+      const base64 = Buffer.from(arrayBuf).toString("base64");
+      const contentType = resp.headers.get("content-type") || "image/png";
+      return `data:${contentType};base64,${base64}`;
+    }
+
+    const errData = await resp.json().catch(() => ({}));
+    const msg =
+      typeof errData.error === "string"
+        ? errData.error
+        : errData.message || `HF Error (${resp.status})`;
+    errors.push(`hf-inference(${resp.status}): ${msg}`);
+  } catch (e) {
+    errors.push(`hf-inference: ${e.message}`);
   }
 
-  const errData = await resp.json().catch(() => ({}));
-  const msg =
-    typeof errData.error === "string"
-      ? errData.error
-      : errData.message || `HF Error (${resp.status})`;
-  throw new Error(`${model}: ${msg}`);
+  throw new Error(`${model} -> ${errors.join(" | ")}`);
 }
 
 async function editOrGenerateWithHF(prompt, imageDataUrl) {
@@ -105,20 +122,13 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
   const cleanPrompt = String(prompt || "").trim();
 
   const finalPrompt = parsed
-    ? `${cleanPrompt || "Redesign and enhance this photo"}. Redesigned high-detail artwork inspired by uploaded image (${parsed.mime}), glowing neon effects, crisp lighting, sharp focus`
+    ? `${cleanPrompt || "Redesign and enhance this photo"}. Creative redesigned artwork inspired by uploaded image (${parsed.mime}), glowing neon effects, crisp lighting, sharp focus`
     : cleanPrompt;
 
-  const candidateModels = [
-    process.env.HF_IMAGE_MODEL,
-    "black-forest-labs/FLUX.1-schnell",
-    "black-forest-labs/FLUX.1-dev",
-    "Qwen/Qwen-Image-2.1"
-  ].filter(Boolean);
-
-  const uniqueModels = [...new Set(candidateModels)];
-
+  const models = await resolveSupportedImageModels();
   let lastError = "Hugging Face image generation/editing failed";
-  for (const model of uniqueModels) {
+
+  for (const model of models) {
     try {
       return await callHFModel(model, finalPrompt);
     } catch (err) {
@@ -141,6 +151,59 @@ function isImageRequest(text, hasImage) {
     if (editPattern.test(cleanText)) return true;
   }
   return false;
+}
+
+async function askChatModel(messages) {
+  const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
+  const system = {
+    role: "system",
+    content:
+      "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Keep responses clear, accurate, and friendly."
+  };
+
+  const clean = messages.slice(-15).map((m) => {
+    const role = m.role === "assistant" ? "assistant" : "user";
+    if (typeof m.content === "string") {
+      return { role, content: m.content.slice(0, 20000) };
+    }
+    if (Array.isArray(m.content)) {
+      const textParts = m.content
+        .map((p) =>
+          p.type === "text"
+            ? String(p.text || "")
+            : p.type === "image_url"
+              ? "[Photo attached]"
+              : ""
+        )
+        .filter(Boolean)
+        .join("\n");
+      return { role, content: textParts.slice(0, 20000) || "Message sent" };
+    }
+    return { role, content: String(m.content || "").slice(0, 20000) };
+  });
+
+  const response = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.AI_API_KEY}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      model: process.env.AI_MODEL || "openai/gpt-oss-20b",
+      messages: [system, ...clean],
+      temperature: 0.75
+    })
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error?.message || "AI provider request failed");
+  }
+
+  return (
+    data.choices?.[0]?.message?.content ||
+    "अरे यार, जवाब बन नहीं पाया। एक बार फिर ट्राई करो!"
+  );
 }
 
 app.post("/api/chat", async (req, res) => {
@@ -169,89 +232,43 @@ app.post("/api/chat", async (req, res) => {
       : null;
 
     if (isImageRequest(lastText, Boolean(attachedImgPart))) {
-      if (!process.env.HF_TOKEN) {
-        return res.status(400).json({
-          error: "HF_TOKEN set nahi hai, isliye image edit/generate nahi ho pa raha."
-        });
-      }
-      try {
-        const promptToUse =
-          lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
-            ? lastText
-            : "Enhance and redesign this image with vibrant neon colors, crisp lighting, and high detail";
+      if (process.env.HF_TOKEN) {
+        try {
+          const promptToUse =
+            lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
+              ? lastText
+              : "Enhance and redesign this image with vibrant neon colors, crisp lighting, and high detail";
 
-        const imageDataUrl = await editOrGenerateWithHF(
-          promptToUse,
-          attachedImgPart?.image_url?.url || null
-        );
+          const imageDataUrl = await editOrGenerateWithHF(
+            promptToUse,
+            attachedImgPart?.image_url?.url || null
+          );
 
-        return res.json({
-          reply: attachedImgPart
-            ? "Lo bhai! Tumhari photo ke hisab se edit/design karke nayi image bana di hai 🔥🎨"
-            : "Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨",
-          imageUrl: imageDataUrl
-        });
-      } catch (hfErr) {
-        return res.status(502).json({ error: `Hugging Face error: ${hfErr.message}` });
+          return res.json({
+            reply: attachedImgPart
+              ? "Lo bhai! Tumhari photo ke hisab se edit/design karke nayi image bana di hai 🔥🎨"
+              : "Lo bhai! Tumhare prompt ke hisab se image taiyar kar di hai 🔥🎨",
+            imageUrl: imageDataUrl
+          });
+        } catch (hfErr) {
+          console.error("HF image error:", hfErr.message);
+          const fallbackReply = await askChatModel([
+            ...messages,
+            {
+              role: "user",
+              content: `User asked to generate/edit an image ("${lastText || "redesign photo"}"), and Hugging Face returned: ${hfErr.message}. Explain clearly in friendly Hinglish what to check on Hugging Face (token permission "Make calls to Inference Providers" or supported image model) and give a crisp image prompt they can use.`
+            }
+          ]);
+          return res.json({ reply: fallbackReply });
+        }
       }
     }
 
-    const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
-    const system = {
-      role: "system",
-      content:
-        "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Keep responses clear, accurate, and friendly."
-    };
-
-    const clean = messages.slice(-15).map((m) => {
-      const role = m.role === "assistant" ? "assistant" : "user";
-      if (typeof m.content === "string") {
-        return { role, content: m.content.slice(0, 20000) };
-      }
-      if (Array.isArray(m.content)) {
-        const textParts = m.content
-          .map((p) =>
-            p.type === "text"
-              ? String(p.text || "")
-              : p.type === "image_url"
-                ? "[Photo attached]"
-                : ""
-          )
-          .filter(Boolean)
-          .join("\n");
-        return { role, content: textParts.slice(0, 20000) || "Message sent" };
-      }
-      return { role, content: String(m.content || "").slice(0, 20000) };
-    });
-
-    const response = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${process.env.AI_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model: process.env.AI_MODEL || "openai/gpt-oss-20b",
-        messages: [system, ...clean],
-        temperature: 0.75
-      })
-    });
-
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      return res
-        .status(response.status)
-        .json({ error: data.error?.message || "AI provider request failed" });
-    }
-
-    res.json({
-      reply:
-        data.choices?.[0]?.message?.content ||
-        "अरे यार, जवाब बन नहीं पाया। एक बार फिर ट्राई करो!"
-    });
+    const reply = await askChatModel(messages);
+    res.json({ reply });
   } catch (err) {
     console.error("chat error:", err);
-    res.status(500).json({ error: "Server error. थोड़ी देर में फिर ट्राई करो।" });
+    res.status(500).json({ error: err.message || "Server error. थोड़ी देर में फिर ट्राई करो।" });
   }
 });
 
