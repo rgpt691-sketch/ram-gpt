@@ -41,6 +41,38 @@ function parseDataUrl(dataUrl) {
 
 async function callHFModel(model, prompt) {
   const token = process.env.HF_TOKEN;
+
+  // 1. Try Hugging Face Router v1/images/generations
+  try {
+    const v1Resp = await fetch("https://router.huggingface.co/v1/images/generations", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        prompt,
+        n: 1,
+        size: "1024x1024"
+      })
+    });
+
+    if (v1Resp.ok) {
+      const v1Data = await v1Resp.json().catch(() => ({}));
+      const item = v1Data?.data?.[0];
+      if (item?.b64_json) {
+        return `data:image/png;base64,${item.b64_json}`;
+      }
+      if (item?.url) {
+        return item.url;
+      }
+    }
+  } catch (_v1Err) {
+    // Fall through to hf-inference endpoint
+  }
+
+  // 2. Fallback to hf-inference model endpoint
   const resp = await fetch(`https://router.huggingface.co/hf-inference/models/${model}`, {
     method: "POST",
     headers: {
@@ -78,9 +110,9 @@ async function editOrGenerateWithHF(prompt, imageDataUrl) {
 
   const candidateModels = [
     process.env.HF_IMAGE_MODEL,
-    "Qwen/Qwen-Image-2.1",
+    "black-forest-labs/FLUX.1-schnell",
     "black-forest-labs/FLUX.1-dev",
-    "black-forest-labs/FLUX.1-schnell"
+    "Qwen/Qwen-Image-2.1"
   ].filter(Boolean);
 
   const uniqueModels = [...new Set(candidateModels)];
