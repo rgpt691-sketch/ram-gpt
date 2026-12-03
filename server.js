@@ -1,298 +1,508 @@
-require("dotenv").config();
-const express = require("express");
-const cors = require("cors");
-const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
-const path = require("path");
+(() => {
+  const ONE_MIN = 60 * 1000;
+  const SESSION_KEY = "ram_gpt_session_v1";
+  const HISTORY_KEY = "ram_gpt_history_v1";
 
-const app = express();
-const PORT = process.env.PORT || 10000;
+  let history = [];
+  let currentChatId = null;
+  let inactivityTimer = null;
+  let isSending = false;
+  let pendingImageDataUrl = null;
 
-app.disable("x-powered-by");
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: true }));
-app.use(express.json({ limit: "35mb" }));
-app.use(
-  "/api/",
-  rateLimit({
-    windowMs: 60 * 1000,
-    limit: 60,
-    standardHeaders: true,
-    legacyHeaders: false
-  })
-);
+  let speechChunks = [];
+  let speechChunkIndex = 0;
+  let isSpeaking = false;
+  let isSpeechPaused = false;
+  let activeSpeechText = "";
 
-app.get("/api/health", (_req, res) => {
-  res.json({
-    ok: true,
-    name: "RAM GPT",
-    status: "online",
-    configured: Boolean(process.env.AI_API_KEY),
-    hfConfigured: Boolean(process.env.HF_TOKEN),
-    model: process.env.AI_MODEL || "openai/gpt-oss-20b"
-  });
-});
+  const $ = (id) => document.getElementById(id);
 
-function parseDataUrl(dataUrl) {
-  const m = String(dataUrl || "").match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!m) return null;
-  return { mime: m[1], base64: m[2] };
-}
-
-function getCandidateModels() {
-  const envModels = [process.env.HF_EDIT_MODEL, process.env.HF_IMAGE_MODEL].filter(Boolean);
-  return [
-    ...new Set([
-      ...envModels,
-      "black-forest-labs/FLUX.1-schnell",
-      "stabilityai/stable-diffusion-3.5-large",
-      "black-forest-labs/FLUX.1-dev"
-    ])
-  ];
-}
-
-async function callHFModel(model, prompt, imageDataUrl) {
-  const token = process.env.HF_TOKEN;
-  const parsed = parseDataUrl(imageDataUrl);
-  const errors = [];
-
-  // 1. Router v1/images/generations
-  try {
-    const v1Resp = await fetch("https://router.huggingface.co/v1/images/generations", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        model,
-        prompt,
-        n: 1,
-        size: "1024x1024"
-      })
-    });
-
-    if (v1Resp.ok) {
-      const v1Data = await v1Resp.json().catch(() => ({}));
-      const item = v1Data?.data?.[0];
-      if (item?.b64_json) return `data:image/png;base64,${item.b64_json}`;
-      if (item?.url) return item.url;
-    } else {
-      const err1 = await v1Resp.json().catch(() => ({}));
-      errors.push(`v1(${v1Resp.status}): ${err1.error || err1.message || "failed"}`);
-    }
-  } catch (e) {
-    errors.push(`v1: ${e.message}`);
-  }
-
-  // 2. Router hf-inference endpoint (with image if attached)
-  try {
-    const bodyPayload = parsed
-      ? {
-          inputs: prompt,
-          image: parsed.base64,
-          parameters: { prompt, strength: 0.75 }
-        }
-      : { inputs: prompt };
-
-    const resp = await fetch(`https://router.huggingface.co/hf-inference/models/${model}`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(bodyPayload)
-    });
-
-    if (resp.ok) {
-      const arrayBuf = await resp.arrayBuffer();
-      const base64 = Buffer.from(arrayBuf).toString("base64");
-      const contentType = resp.headers.get("content-type") || "image/png";
-      return `data:${contentType};base64,${base64}`;
-    }
-
-    const errData = await resp.json().catch(() => ({}));
-    const msg =
-      typeof errData.error === "string"
-        ? errData.error
-        : errData.message || `HF Error (${resp.status})`;
-    errors.push(`hf-inference(${resp.status}): ${msg}`);
-  } catch (e) {
-    errors.push(`hf-inference: ${e.message}`);
-  }
-
-  throw new Error(`${model} -> ${errors.join(" | ")}`);
-}
-
-async function editOrGenerateWithHF(prompt, imageDataUrl) {
-  const token = process.env.HF_TOKEN;
-  if (!token) throw new Error("HF_TOKEN missing hai.");
-
-  const cleanPrompt = String(prompt || "").trim();
-  const hasImg = Boolean(parseDataUrl(imageDataUrl));
-
-  const finalPrompt = hasImg
-    ? `${cleanPrompt || "Edit and enhance this photo"}. Edited photo version with improved colors, sharp details, clean lighting`
-    : cleanPrompt;
-
-  const models = getCandidateModels();
-  let lastError = "Hugging Face image edit/generation failed";
-
-  for (const model of models) {
+  function safeParse(raw, fallback) {
     try {
-      return await callHFModel(model, finalPrompt, imageDataUrl);
-    } catch (err) {
-      lastError = err.message;
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_e) {
+      return fallback;
     }
   }
-  throw new Error(lastError);
-}
 
-function isImageRequest(text, hasImage) {
-  const cleanText = String(text || "").trim();
-  const genPattern =
-    /(generate image|create image|image bana|इमेज बना|फ़ोटो बना|फोटो बना|photo bana|tasveer bana|wallpaper bana|logo bana|draw a|make an image)/i;
-  const editPattern =
-    /(edit|एडिट|design|डिज़ाइन|डिजाइन|behtar|बेहतर|badal|बदल|bana|बना|style|स्टाइल|rang|रंग|filter|फ़िल्टर|change|modify|fix|sudhar|सुधार|karo)/i;
-
-  if (genPattern.test(cleanText)) return true;
-  if (hasImage) {
-    if (!cleanText || /^Is photo\/screen ko dhyan se dekho/i.test(cleanText)) return true;
-    if (editPattern.test(cleanText)) return true;
-  }
-  return false;
-}
-
-async function askChatModel(messages) {
-  const base = (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
-  const system = {
-    role: "system",
-    content:
-      "You are RAM GPT, created by RAM Bhai. Talk like a smart, warm, fun, and helpful best friend (yaar/bhai style) — never robotic or boring! Match the user's language naturally (Hindi, Hinglish, Bengali, English, Assamese). Keep responses clear, accurate, and friendly."
-  };
-
-  const clean = messages.slice(-15).map((m) => {
-    const role = m.role === "assistant" ? "assistant" : "user";
-    if (typeof m.content === "string") {
-      return { role, content: m.content.slice(0, 20000) };
-    }
-    if (Array.isArray(m.content)) {
-      const textParts = m.content
-        .map((p) =>
-          p.type === "text"
-            ? String(p.text || "")
-            : p.type === "image_url"
-              ? "[Photo attached]"
-              : ""
-        )
-        .filter(Boolean)
-        .join("\n");
-      return { role, content: textParts.slice(0, 20000) || "Message sent" };
-    }
-    return { role, content: String(m.content || "").slice(0, 20000) };
-  });
-
-  const response = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${process.env.AI_API_KEY}`,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({
-      model: process.env.AI_MODEL || "openai/gpt-oss-20b",
-      messages: [system, ...clean],
-      temperature: 0.75
-    })
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(data.error?.message || "AI provider request failed");
+  function getPromptInput() {
+    return (
+      $("promptInput") ||
+      $("messageInput") ||
+      $("chatInput") ||
+      document.querySelector("input[type='text'], textarea")
+    );
   }
 
-  return (
-    data.choices?.[0]?.message?.content ||
-    "अरे यार, जवाब बन नहीं पाया। एक बार फिर ट्राई करो!"
-  );
-}
+  function getPhotoInput() {
+    return $("photoInput") || document.querySelector("input[type='file']");
+  }
 
-app.post("/api/chat", async (req, res) => {
-  try {
-    const { messages } = req.body || {};
-    if (!Array.isArray(messages) || !messages.length) {
-      return res.status(400).json({ error: "messages array is required" });
+  function updateAttachPreview(dataUrl) {
+    const preview = $("attachPreview");
+    if (!preview) return;
+    if (!dataUrl) {
+      preview.innerHTML = "";
+      preview.classList.add("hidden");
+      return;
     }
-    if (!process.env.AI_API_KEY) {
-      return res.status(503).json({ error: "AI_API_KEY missing hai." });
-    }
+    preview.classList.remove("hidden");
+    preview.innerHTML = `<img src="${dataUrl}" alt="Selected photo" style="max-height:72px;border-radius:8px;" /> <span>Photo ready</span>`;
+  }
 
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
-    const lastText =
-      typeof lastUserMsg?.content === "string"
-        ? lastUserMsg.content
-        : Array.isArray(lastUserMsg?.content)
-          ? lastUserMsg.content
-              .filter((p) => p.type === "text")
-              .map((p) => p.text)
-              .join(" ")
-          : "";
+  function detectLanguageCode(text) {
+    const t = String(text || "");
+    if (/[\u0980-\u09FF]/.test(t)) return "bn-IN";
+    if (/[\u0900-\u097F]/.test(t)) return "hi-IN";
+    return "hi-IN";
+  }
 
-    const attachedImgPart = Array.isArray(lastUserMsg?.content)
-      ? lastUserMsg.content.find((p) => p.type === "image_url" && p.image_url?.url)
-      : null;
-
-    if (isImageRequest(lastText, Boolean(attachedImgPart))) {
-      if (!process.env.HF_TOKEN) {
-        return res.json({ reply: "HF_TOKEN set nahi hai, isliye photo edit nahi ho pa rahi." });
-      }
-      try {
-        const promptToUse =
-          lastText && !/^Is photo\/screen ko dhyan se dekho/i.test(lastText)
-            ? lastText
-            : "Edit and enhance this photo with crisp lighting and vibrant colors";
-
-        const imageDataUrl = await editOrGenerateWithHF(
-          promptToUse,
-          attachedImgPart?.image_url?.url || null
-        );
-
-        return res.json({
-          reply: attachedImgPart
-            ? "Lo bhai, photo edit karke bhej di hai 🔥"
-            : "Lo bhai, image bana di hai 🔥",
-          imageUrl: imageDataUrl
-        });
-      } catch (hfErr) {
-        console.error("HF image error:", hfErr.message);
-        return res.json({
-          reply: `Photo edit fail hua: ${hfErr.message}`
-        });
+  function splitTextForSpeech(text) {
+    const clean = String(text || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[#*_`>~-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) return [];
+    const parts = clean.match(/[^.!?।]+[.!?।]*(\s+|$)/g) || [clean];
+    const chunks = [];
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      if (trimmed.length <= 220) {
+        chunks.push(trimmed);
+      } else {
+        for (let i = 0; i < trimmed.length; i += 220) {
+          chunks.push(trimmed.slice(i, i + 220).trim());
+        }
       }
     }
-
-    const reply = await askChatModel(messages);
-    res.json({ reply });
-  } catch (err) {
-    console.error("chat error:", err);
-    res.status(500).json({ error: err.message || "Server error. थोड़ी देर में फिर ट्राई करो।" });
+    return chunks;
   }
-});
 
-app.post("/api/image", async (req, res) => {
-  try {
-    const { prompt, imageBase64 } = req.body || {};
-    if (!prompt || typeof prompt !== "string") {
-      return res.status(400).json({ error: "Prompt likhna zaroori hai bhai!" });
+  function updateSoundPopupUI() {
+    const soundPopup = $("soundPopup") || $("voicePopup");
+    const resumeSoundBtn = $("resumeSoundBtn") || $("resumeVoiceBtn");
+    if (soundPopup) {
+      soundPopup.classList.toggle("hidden", !isSpeaking && !isSpeechPaused);
+      soundPopup.style.display = isSpeaking || isSpeechPaused ? "" : "none";
     }
-    const imageDataUrl = await editOrGenerateWithHF(prompt, imageBase64 || null);
-    res.json({ imageUrl: imageDataUrl });
-  } catch (err) {
-    console.error("image error:", err);
-    res.status(500).json({ error: err.message || "Image generation/editing failed." });
+    if (resumeSoundBtn) {
+      resumeSoundBtn.disabled = !isSpeechPaused || !speechChunks.length;
+    }
   }
-});
 
-app.use(express.static(path.join(__dirname, "public")));
-app.get("*", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
+  function stopSpeechCompletely(resetIndex = false) {
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch (_e) {}
+    isSpeaking = false;
+    isSpeechPaused = false;
+    if (resetIndex) {
+      speechChunks = [];
+      speechChunkIndex = 0;
+      activeSpeechText = "";
+    }
+    updateSoundPopupUI();
+  }
 
-app.listen(PORT, () => console.log(`RAM GPT listening on ${PORT}`));
+  function speakFromCurrentChunk() {
+    if (!window.speechSynthesis) return;
+    if (speechChunkIndex >= speechChunks.length) {
+      stopSpeechCompletely(true);
+      return;
+    }
+    const chunkText = speechChunks[speechChunkIndex];
+    isSpeaking = true;
+    isSpeechPaused = false;
+    updateSoundPopupUI();
+
+    const utter = new SpeechSynthesisUtterance(chunkText);
+    utter.lang = detectLanguageCode(chunkText);
+    utter.rate = 1.0;
+
+    utter.onend = () => {
+      if (isSpeechPaused) return;
+      speechChunkIndex += 1;
+      if (speechChunkIndex < speechChunks.length) speakFromCurrentChunk();
+      else stopSpeechCompletely(true);
+    };
+
+    utter.onerror = () => {
+      if (isSpeechPaused) return;
+      speechChunkIndex += 1;
+      if (speechChunkIndex < speechChunks.length) speakFromCurrentChunk();
+      else stopSpeechCompletely(true);
+    };
+
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utter);
+  }
+
+  function startSpeech(text) {
+    const chunks = splitTextForSpeech(text);
+    if (!chunks.length) return;
+    stopSpeechCompletely(true);
+    activeSpeechText = text;
+    speechChunks = chunks;
+    speechChunkIndex = 0;
+    speakFromCurrentChunk();
+  }
+
+  function pauseSpeechAtChunk() {
+    if (!isSpeaking && !isSpeechPaused) return;
+    isSpeechPaused = true;
+    isSpeaking = false;
+    try {
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+    } catch (_e) {}
+    updateSoundPopupUI();
+  }
+
+  function resumeSpeechFromChunk() {
+    if (!speechChunks.length) {
+      const lastAssistant = [...history].reverse().find((m) => m.role === "assistant");
+      const txt = typeof lastAssistant?.content === "string" ? lastAssistant.content : activeSpeechText;
+      if (txt) startSpeech(txt);
+      return;
+    }
+    if (speechChunkIndex >= speechChunks.length) speechChunkIndex = 0;
+    speakFromCurrentChunk();
+  }
+
+  function getLastAssistantText() {
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].role === "assistant") {
+        if (typeof history[i].content === "string") return history[i].content;
+        if (Array.isArray(history[i].content)) {
+          return history[i].content
+            .filter((p) => p.type === "text")
+            .map((p) => p.text)
+            .join(" ");
+        }
+      }
+    }
+    return "Namaste bhai, main RAM GPT hoon!";
+  }
+
+  function archiveCurrentChatToHistory() {
+    if (!history.length) return;
+    const all = safeParse(localStorage.getItem(HISTORY_KEY), []);
+    const id = currentChatId || "chat-" + Date.now();
+    currentChatId = id;
+
+    const firstUser = history.find((x) => x.role === "user");
+    const titleText =
+      typeof firstUser?.content === "string"
+        ? firstUser.content
+        : Array.isArray(firstUser?.content)
+          ? firstUser.content.find((p) => p.type === "text")?.text || "Saved chat"
+          : "Saved chat";
+
+    const item = {
+      id,
+      title: String(titleText).slice(0, 48) || "Chat",
+      updated: Date.now(),
+      messages: history
+    };
+
+    const idx = all.findIndex((x) => x.id === id);
+    if (idx >= 0) all[idx] = item;
+    else all.unshift(item);
+
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(all.slice(0, 60)));
+  }
+
+  function clearActiveChatView() {
+    stopSpeechCompletely(true);
+    history = [];
+    currentChatId = null;
+    pendingImageDataUrl = null;
+    updateAttachPreview(null);
+    localStorage.removeItem(SESSION_KEY);
+    const messagesEl = $("messages");
+    const welcomeEl = $("welcome");
+    if (messagesEl) messagesEl.innerHTML = "";
+    if (welcomeEl) welcomeEl.classList.remove("hidden");
+  }
+
+  function saveSession(lastActive = Date.now()) {
+    if (!history.length && !currentChatId) {
+      localStorage.removeItem(SESSION_KEY);
+      return;
+    }
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({ history, chatId: currentChatId, lastActive })
+    );
+  }
+
+  function scheduleOneMinuteClear() {
+    clearTimeout(inactivityTimer);
+    if (!history.length) return;
+    inactivityTimer = setTimeout(() => {
+      const s = safeParse(localStorage.getItem(SESSION_KEY), null);
+      const lastActive = s?.lastActive || 0;
+      if (history.length && Date.now() - lastActive >= ONE_MIN) {
+        archiveCurrentChatToHistory();
+        clearActiveChatView();
+      }
+    }, ONE_MIN);
+  }
+
+  function touchSession() {
+    saveSession(Date.now());
+    scheduleOneMinuteClear();
+  }
+
+  function appendMessageBubble(role, text, imageUrl = null) {
+    const messagesEl = $("messages");
+    const welcomeEl = $("welcome");
+    if (!messagesEl) return;
+    if (welcomeEl) welcomeEl.classList.add("hidden");
+
+    const row = document.createElement("div");
+    row.className = `msg ${role === "user" ? "user" : "assistant"}`;
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+
+    if (imageUrl) {
+      const img = document.createElement("img");
+      img.src = imageUrl;
+      img.alt = "Image";
+      img.style.maxWidth = "260px";
+      img.style.borderRadius = "12px";
+      img.style.display = "block";
+      img.style.marginBottom = text ? "8px" : "0";
+      bubble.appendChild(img);
+    }
+
+    if (text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      bubble.appendChild(div);
+    }
+
+    row.appendChild(bubble);
+    messagesEl.appendChild(row);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  }
+
+  function renderMessages() {
+    const messagesEl = $("messages");
+    const welcomeEl = $("welcome");
+    if (!messagesEl) return;
+    messagesEl.innerHTML = "";
+    if (!history.length) {
+      if (welcomeEl) welcomeEl.classList.remove("hidden");
+      return;
+    }
+    if (welcomeEl) welcomeEl.classList.add("hidden");
+
+    for (const msg of history) {
+      if (typeof msg.content === "string") {
+        appendMessageBubble(msg.role, msg.content, msg.imageUrl || null);
+      } else if (Array.isArray(msg.content)) {
+        const txt = msg.content
+          .filter((p) => p.type === "text")
+          .map((p) => p.text)
+          .join(" ");
+        const imgPart = msg.content.find((p) => p.type === "image_url" && p.image_url?.url);
+        appendMessageBubble(msg.role, txt, imgPart?.image_url?.url || msg.imageUrl || null);
+      }
+    }
+  }
+
+  function checkOneMinuteReturn() {
+    const s = safeParse(localStorage.getItem(SESSION_KEY), null);
+    if (!s || !Array.isArray(s.history) || !s.history.length) return;
+
+    const elapsed = Date.now() - (s.lastActive || 0);
+    if (elapsed <= ONE_MIN) {
+      history = s.history;
+      currentChatId = s.chatId || null;
+      renderMessages();
+      scheduleOneMinuteClear();
+    } else {
+      history = s.history;
+      currentChatId = s.chatId || null;
+      archiveCurrentChatToHistory();
+      clearActiveChatView();
+    }
+  }
+
+  async function handleSend() {
+    if (isSending) return;
+    const inputEl = getPromptInput();
+    const rawText = inputEl ? String(inputEl.value || "").trim() : "";
+    const imgToSend = pendingImageDataUrl;
+    if (!rawText && !imgToSend) return;
+
+    isSending = true;
+    if (inputEl) inputEl.value = "";
+    pendingImageDataUrl = null;
+    updateAttachPreview(null);
+    const fileEl = getPhotoInput();
+    if (fileEl) fileEl.value = "";
+    const attachMenu = $("attachMenu");
+    if (attachMenu) attachMenu.classList.add("hidden");
+
+    const userContent = imgToSend
+      ? [
+          { type: "text", text: rawText || "Is photo ko edit karo" },
+          { type: "image_url", image_url: { url: imgToSend } }
+        ]
+      : rawText;
+
+    history.push({ role: "user", content: userContent });
+    appendMessageBubble("user", rawText || "Photo attached", imgToSend);
+    touchSession();
+
+    try {
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: history })
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const errMsg = data.error || "Request failed";
+        history.push({ role: "assistant", content: errMsg });
+        appendMessageBubble("assistant", errMsg);
+      } else {
+        const replyText = data.reply || "Done bhai!";
+        history.push({
+          role: "assistant",
+          content: replyText,
+          imageUrl: data.imageUrl || null
+        });
+        appendMessageBubble("assistant", replyText, data.imageUrl || null);
+      }
+      touchSession();
+    } catch (_err) {
+      const netMsg = "Network error, ek baar phir try karo.";
+      history.push({ role: "assistant", content: netMsg });
+      appendMessageBubble("assistant", netMsg);
+      touchSession();
+    } finally {
+      isSending = false;
+    }
+  }
+
+  function openGalleryPicker() {
+    const fileEl = getPhotoInput();
+    if (fileEl) fileEl.click();
+  }
+
+  function startMicInput() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "hi-IN";
+      rec.interimResults = false;
+      rec.onresult = (event) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript || "";
+        const inputEl = getPromptInput();
+        if (transcript && inputEl) {
+          inputEl.value = inputEl.value
+            ? `${inputEl.value.trim()} ${transcript}`
+            : transcript;
+          inputEl.focus();
+        }
+      };
+      rec.start();
+    } catch (_e) {}
+  }
+
+  document.addEventListener("click", (e) => {
+    const target = e.target;
+    if (!target) return;
+
+    if (target.closest("#sendBtn, [data-action='send']")) {
+      e.preventDefault();
+      handleSend();
+      return;
+    }
+
+    if (target.closest("#openAttachBtn, #attachBtn, #plusBtn, [aria-label='Attach']")) {
+      e.preventDefault();
+      const menu = $("attachMenu");
+      if (menu) menu.classList.toggle("hidden");
+      else openGalleryPicker();
+      return;
+    }
+
+    if (target.closest("#pickGalleryBtn")) {
+      e.preventDefault();
+      openGalleryPicker();
+      return;
+    }
+
+    if (target.closest("#closeAttachMenu")) {
+      e.preventDefault();
+      const menu = $("attachMenu");
+      if (menu) menu.classList.add("hidden");
+      return;
+    }
+
+    if (target.closest("#micBtn")) {
+      e.preventDefault();
+      startMicInput();
+      return;
+    }
+
+    if (target.closest("#listenBtn, #voiceBtn")) {
+      e.preventDefault();
+      if (isSpeaking) pauseSpeechAtChunk();
+      else if (isSpeechPaused) resumeSpeechFromChunk();
+      else startSpeech(getLastAssistantText());
+      return;
+    }
+
+    if (target.closest("#stopSoundBtn, #stopVoiceBtn")) {
+      e.preventDefault();
+      pauseSpeechAtChunk();
+      return;
+    }
+
+    if (target.closest("#resumeSoundBtn, #resumeVoiceBtn")) {
+      e.preventDefault();
+      resumeSpeechFromChunk();
+    }
+  });
+
+  document.addEventListener("change", (e) => {
+    const fileEl = getPhotoInput();
+    if (e.target === fileEl && fileEl && fileEl.files && fileEl.files[0]) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        pendingImageDataUrl = typeof reader.result === "string" ? reader.result : null;
+        updateAttachPreview(pendingImageDataUrl);
+        const menu = $("attachMenu");
+        if (menu) menu.classList.add("hidden");
+      };
+      reader.readAsDataURL(fileEl.files[0]);
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    const inputEl = getPromptInput();
+    if (e.target === inputEl && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      handleSend();
+    } else if (e.target === inputEl && history.length) {
+      touchSession();
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) saveSession(Date.now());
+    else checkOneMinuteReturn();
+  });
+
+  window.addEventListener("DOMContentLoaded", () => {
+    checkOneMinuteReturn();
+  });
+})();
