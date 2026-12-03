@@ -4,6 +4,12 @@ const messagesEl = $("messages"), welcome = $("welcome"), promptEl = $("prompt")
 let history = [], attachments = [], currentChatId = null, sessionTimer = null;
 let recognition = null, liveActive = false, isSpeaking = false, autoListen = false;
 
+// Speech chunk & resume tracking
+let speechChunks = [];
+let speechChunkIndex = 0;
+let speechPausedManual = false;
+let speechOnDone = null;
+
 const HISTORY_KEY = "ramgpt_history_v2", SESSION_KEY = "ramgpt_session_v2", FIVE_MIN = 5 * 60 * 1000;
 
 function safeParse(v, f) {
@@ -18,6 +24,147 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function detectLanguageCode(text) {
+  const s = String(text || "");
+  if (/[\u0980-\u09FF]/.test(s)) return "bn-IN";
+  if (/[\u0900-\u097F]/.test(s)) return "hi-IN";
+  if (/[\u0A80-\u0AFF]/.test(s)) return "gu-IN";
+  if (/[\u0B80-\u0BFF]/.test(s)) return "ta-IN";
+  if (/[\u0C00-\u0C7F]/.test(s)) return "te-IN";
+  if (/[\u0C80-\u0CFF]/.test(s)) return "kn-IN";
+  if (/[\u0D00-\u0D7F]/.test(s)) return "ml-IN";
+  if (/[\u0600-\u06FF]/.test(s)) return "ar-SA";
+  if (/[a-zA-Z]/.test(s)) return "en-US";
+  return navigator.language || "hi-IN";
+}
+
+function splitTextForSpeech(text) {
+  const clean = String(text || "")
+    .replace(/```[\s\S]*?```/g, " code block ")
+    .replace(/[#*_`>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return [];
+  const parts = clean.match(/[^.!?।?!\n]+[.!?।?!\n]*|[^.!?।?!\n]+$/g) || [clean];
+  return parts.map(p => p.trim()).filter(Boolean);
+}
+
+function showSpeechPopup(statusText, paused = false) {
+  const popup = $("speechPopup");
+  if (!popup) return;
+  popup.classList.remove("hidden");
+  $("speechPopupText").textContent = statusText;
+  $("toggleSpeechBtn").textContent = paused ? "Resume" : "Stop";
+}
+
+function hideSpeechPopup() {
+  $("speechPopup")?.classList.add("hidden");
+}
+
+function stopSpeechCompletely(resetQueue = true) {
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+  isSpeaking = false;
+  if (resetQueue) {
+    speechChunks = [];
+    speechChunkIndex = 0;
+    speechPausedManual = false;
+    speechOnDone = null;
+    hideSpeechPopup();
+  }
+}
+
+function pauseSpeechFromPopup() {
+  speechPausedManual = true;
+  if ("speechSynthesis" in window) {
+    speechSynthesis.cancel();
+  }
+  isSpeaking = false;
+  showSpeechPopup("Sound band hai (yahan ruka)", true);
+}
+
+function resumeSpeechFromPopup() {
+  if (!speechChunks.length || speechChunkIndex >= speechChunks.length) {
+    hideSpeechPopup();
+    return;
+  }
+  speechPausedManual = false;
+  playNextSpeechChunk();
+}
+
+function playNextSpeechChunk() {
+  if (!("speechSynthesis" in window)) {
+    setLiveStatus("Speech playback is unavailable in this browser.");
+    hideSpeechPopup();
+    speechOnDone?.();
+    return;
+  }
+  if (speechPausedManual) return;
+
+  if (speechChunkIndex >= speechChunks.length) {
+    isSpeaking = false;
+    hideSpeechPopup();
+    const cb = speechOnDone;
+    speechChunks = [];
+    speechChunkIndex = 0;
+    speechOnDone = null;
+    cb?.();
+    return;
+  }
+
+  const chunk = speechChunks[speechChunkIndex];
+  const u = new SpeechSynthesisUtterance(chunk);
+  u.lang = detectLanguageCode(chunk);
+  u.rate = 1;
+
+  u.onstart = () => {
+    isSpeaking = true;
+    showSpeechPopup(`Bol raha hai (${speechChunkIndex + 1}/${speechChunks.length})…`, false);
+    setLiveStatus("RAM GPT is speaking…");
+  };
+
+  u.onend = () => {
+    isSpeaking = false;
+    if (speechPausedManual) return;
+    speechChunkIndex += 1;
+    playNextSpeechChunk();
+  };
+
+  u.onerror = () => {
+    isSpeaking = false;
+    if (speechPausedManual) return;
+    speechChunkIndex += 1;
+    playNextSpeechChunk();
+  };
+
+  speechSynthesis.speak(u);
+}
+
+function speakText(text, done) {
+  const chunks = splitTextForSpeech(text);
+  if (!chunks.length) {
+    done?.();
+    return;
+  }
+  stopSpeechCompletely(true);
+  speechChunks = chunks;
+  speechChunkIndex = 0;
+  speechPausedManual = false;
+  speechOnDone = done || null;
+  showSpeechPopup("Sound start ho raha hai…", false);
+  playNextSpeechChunk();
+}
+
+$("toggleSpeechBtn")?.addEventListener("click", () => {
+  if (speechPausedManual) resumeSpeechFromPopup();
+  else pauseSpeechFromPopup();
+});
+
+$("closeSpeechBtn")?.addEventListener("click", () => {
+  stopSpeechCompletely(true);
+});
+
 function renderMarkdown(raw) {
   let text = String(raw || "");
   const codeBlocks = [];
@@ -27,7 +174,6 @@ function renderMarkdown(raw) {
     return `@@CODEBLOCK_${idx}@@`;
   });
 
-  // Convert Markdown tables into clean HTML tables
   const lines = text.split("\n");
   const out = [];
   let i = 0;
@@ -174,22 +320,6 @@ function addMessage(role, content, { isError = false, withSpeech = true, imageUr
   return { row, bubble, wrap };
 }
 
-function speakText(text, done) {
-  if (!("speechSynthesis" in window)) {
-    setLiveStatus("Speech playback is unavailable in this browser.");
-    done?.();
-    return;
-  }
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = navigator.language || "hi-IN";
-  u.rate = 1;
-  u.onstart = () => { isSpeaking = true; setLiveStatus("RAM GPT is speaking…"); };
-  u.onend = () => { isSpeaking = false; done?.(); };
-  u.onerror = () => { isSpeaking = false; done?.(); };
-  speechSynthesis.speak(u);
-}
-
 function setLiveStatus(t) {
   $("liveStatus").textContent = t;
   $("overlayLiveStatus").textContent = t;
@@ -243,17 +373,43 @@ function loadChat(id) {
   $("sidebar").classList.remove("open");
 }
 
+function compressImageToDataUrl(file, maxSide = 1280, quality = 0.8) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reject;
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(reader.result);
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxSide || height > maxSide) {
+          if (width > height) {
+            height = Math.round((height * maxSide) / width);
+            width = maxSide;
+          } else {
+            width = Math.round((width * maxSide) / height);
+            height = maxSide;
+          }
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 async function readAttachments() {
   const out = [];
   for (const f of attachments) {
     if (f.type?.startsWith("image/")) {
-      const data = f.dataUrl || await new Promise((ok, no) => {
-        const r = new FileReader();
-        r.onload = () => ok(r.result);
-        r.onerror = no;
-        r.readAsDataURL(f);
-      });
-      out.push({ type: "image", name: f.name, mime: f.type, data, url: data });
+      const data = f.dataUrl || await compressImageToDataUrl(f);
+      out.push({ type: "image", name: f.name, mime: "image/jpeg", data, url: data });
     } else if (f.type?.startsWith("video/")) {
       const url = f.previewUrl || URL.createObjectURL(f);
       out.push({ type: "video", name: f.name, mime: f.type, sizeMB: (f.size / (1024 * 1024)).toFixed(2), url });
@@ -279,7 +435,6 @@ async function captureScreenShare() {
     video.muted = true;
     await video.play();
 
-    // Wait briefly so frame renders
     await new Promise(r => setTimeout(r, 350));
     const canvas = document.createElement("canvas");
     canvas.width = video.videoWidth || 1280;
@@ -303,7 +458,7 @@ async function captureScreenShare() {
   }
 }
 
-async function sendMessage(text, { fromLive = false } = {}) {
+async function sendMessage(text, { fromLive = false, fromVoiceInput = false } = {}) {
   text = (text || "").trim();
   if (!text && !attachments.length) return;
 
@@ -314,6 +469,7 @@ async function sendMessage(text, { fromLive = false } = {}) {
   if (text) parts.push({ type: "text", text });
   files.forEach(f => {
     if (f.type === "image") {
+      if (!text) parts.push({ type: "text", text: "Is photo/screen ko dhyan se dekho aur samjhao kya dikh raha hai." });
       parts.push({ type: "image_url", image_url: { url: f.data } });
       previews.push({ mime: f.mime, url: f.url, name: f.name });
     } else if (f.type === "video") {
@@ -374,6 +530,8 @@ async function sendMessage(text, { fromLive = false } = {}) {
       speakText(replyText, () => {
         if (liveActive && autoListen) startRecognition(true);
       });
+    } else if (fromVoiceInput) {
+      speakText(replyText);
     }
   } catch (e) {
     loading.bubble.textContent = e.message;
@@ -403,6 +561,7 @@ document.querySelectorAll(".suggestion").forEach(b => {
 });
 
 function resetChat() {
+  stopSpeechCompletely(true);
   if (history.length) saveHistory();
   history = [];
   currentChatId = null;
@@ -429,6 +588,7 @@ document.querySelectorAll(".side-item").forEach(b => {
 });
 
 $("attachBtn").onclick = () => $("attachMenu").classList.toggle("hidden");
+$("closeAttachMenu")?.addEventListener("click", () => $("attachMenu").classList.add("hidden"));
 
 document.querySelectorAll("[data-attach]").forEach(b => {
   b.onclick = () => {
@@ -480,6 +640,7 @@ function startRecognition(live = false) {
     setLiveStatus("Is browser mein voice recognition support nahi hai. Chrome try karo.");
     return false;
   }
+  stopSpeechCompletely(true);
   try {
     recognition = new SR();
     recognition.lang = navigator.language || "hi-IN";
@@ -507,8 +668,8 @@ function startRecognition(live = false) {
         if (live && liveActive) sendMessage(t, { fromLive: true });
         else {
           promptEl.value = t;
-          promptEl.focus();
-          setLiveStatus("Awaaz capture ho gayi. Send dabao!");
+          sendMessage(t, { fromVoiceInput: true });
+          setLiveStatus("Awaaz se reply aa raha hai…");
         }
       } else if (live && liveActive && !isSpeaking) {
         setLiveStatus("Kuch sunaayi nahi diya. Mic dabakar phir bolo.");
@@ -546,8 +707,7 @@ function stopLive() {
   liveActive = false;
   autoListen = false;
   if (recognition) { try { recognition.stop(); } catch {} }
-  if ("speechSynthesis" in window) speechSynthesis.cancel();
-  isSpeaking = false;
+  stopSpeechCompletely(true);
   $("startLive").disabled = false;
   $("stopLive").disabled = true;
   $("overlayMic").classList.remove("listening");
