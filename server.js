@@ -1,35 +1,122 @@
-require("dotenv").config();
-const express = require("express");
-const cors = require("cors");
-const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
-const path = require("path");
+// ======================================================
+//        RAM GPT - FRONTEND (Render-Ready)
+//   Server-connected: /api/chat, /api/history, /api/memory
+// ======================================================
 
-const app = express();
-const PORT = process.env.PORT || 10000;
+// ------------------------------------------------------
+//                  ELEMENTS
+// ------------------------------------------------------
+const chatBox   = document.getElementById("chatBox");
+const userInput = document.getElementById("userInput");
+const sendBtn   = document.getElementById("sendBtn");
+const typing    = document.getElementById("typing");
+const clearBtn  = document.getElementById("clearBtn");
+const toolBtn   = document.getElementById("toolBtn");
+const tabBar    = document.getElementById("tabBar");
 
-app.set("trust proxy", 1);
-app.disable("x-powered-by");
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(cors({ origin: true }));
-app.use(express.json({ limit: "12mb" }));
-app.use("/api/", rateLimit({ windowMs: 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false }));
+// ======================================================
+//         STATUS CHECK (Kis provider se judi hai)
+// ======================================================
+(async () => {
+  try {
+    const res = await fetch("/api/status");
+    const st = await res.json();
+    if (!st.configured) {
+      addMessage("⚠️ RAM GPT abhi connect nahi hai!\nRender Dashboard → Environment → GEMINI_API_KEY add karo.", "bot");
+    }
+  } catch { /* offline mode */ }
+})();
 
-// ---------------------------------------------------------------
-// Settings (Render Environment se aate hain)
-//   AI_BASE_URL   = https://api.groq.com/openai/v1
-//   AI_API_KEY    = Groq key
-//   AI_MODEL      = openai/gpt-oss-20b          (text chat)
-//   VISION_MODEL  = qwen/qwen3.8-27b            (photo samajhna) [optional]
-//   HF_TOKEN      = Hugging Face token          (image banana / edit)
-//   HF_PROVIDER   = auto                        [optional]
-//   HF_IMAGE_MODEL / HF_EDIT_MODEL              [optional]
-// ---------------------------------------------------------------
-const BASE = () => (process.env.AI_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
-const TEXT_MODEL = () => process.env.AI_MODEL || "openai/gpt-oss-20b";
-const VISION_MODEL = () => process.env.VISION_MODEL || "qwen/qwen3.8-27b";
-const HF_PROVIDER = () => process.env.HF_PROVIDER || "auto";
+// ======================================================
+//         HISTORY LOAD (Server se purani chat)
+// ======================================================
+(async () => {
+  try {
+    const res = await fetch("/api/history");
+    const history = await res.json();
+    if (Array.isArray(history) && history.length) {
+      const wel = document.querySelector(".welcome");
+      if (wel) wel.style.display = "none";
+      history.forEach(m => addMessage(m.content, m.role === "user" ? "user" : "bot"));
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+  } catch { /* ignore */ }
+})();
 
-const IMAGE_MODELS = () =>
-  [process.env.HF_IMAGE_MODEL, "black-forest-labs/FLUX.1-schnell", "black-forest-labs/FLUX.1-dev", "stabilityai/stable-diffusion-xl-base-1.0"].filter(Boolean);
-const EDIT_MODELS = () =>
+// ======================================================
+//                  CHAT ENGINE
+// ======================================================
+function addMessage(text, role) {
+  const div = document.createElement("div");
+  div.className = role === "user" ? "msg user-msg" : "msg bot-msg";
+  div.textContent = text;
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+async function sendMessage() {
+  const text = userInput.value.trim();
+  if (!text) return;
+
+  const wel = document.querySelector(".welcome");
+  if (wel) wel.style.display = "none";
+
+  addMessage(text, "user");
+  userInput.value = "";
+  userInput.style.height = "auto";
+  switchTab("chat");
+  typing.classList.remove("hidden");
+
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text })
+    });
+    const data = await res.json();
+    typing.classList.add("hidden");
+
+    if (data.answer) {
+      addMessage(data.answer, "bot");
+    } else {
+      addMessage("⚠️ " + (data.error || "Kuch gadbad ho gayi."), "bot");
+    }
+  } catch (err) {
+    typing.classList.add("hidden");
+    addMessage("⚠️ Server se connect nahi ho paya.\nInternet check karo ya thodi der baad try karo 🙏", "bot");
+  }
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+sendBtn.addEventListener("click", sendMessage);
+userInput.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+});
+userInput.addEventListener("input", () => {
+  userInput.style.height = "auto";
+  userInput.style.height = Math.min(userInput.scrollHeight, 110) + "px";
+});
+
+clearBtn.addEventListener("click", async () => {
+  await fetch("/api/history", { method: "DELETE" });
+  chatBox.innerHTML = `
+    <div class="welcome">
+      <h2>🙏 Namaste!</h2>
+      <p>Main <b>RAM GPT</b> hun — coding, hacking knowledge,<br>editing, baat-cheet... kuch bhi pucho,<br>apni bhasha mein! 😊</p>
+    </div>`;
+});
+
+// ======================================================
+//              TABS / NAVIGATION
+// ======================================================
+toolBtn.addEventListener("click", () => tabBar.classList.toggle("hidden"));
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach(t =>
+    t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".page").forEach(p =>
+    p.classList.toggle("active", p.id === "page-" + name));
+}
+
+document.querySelectorAll(".tab").forEach(tab =>
+  tab.addEventListener("click", () => switchTab(tab.dataset.tab)));
