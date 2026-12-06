@@ -1,153 +1,144 @@
 <!DOCTYPE html>
 <html lang="hi">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>RAM AI</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet" />
-  <style>
-    :root {
-      --bg: #eef1f4;
-      --panel: #ffffff;
-      --ink: #14202b;
-      --muted: #5d6b79;
-      --line: #d5dbe1;
-      --accent: #e8a317;
-      --accent-ink: #14202b;
-      --user: #14202b;
-      --user-ink: #ffffff;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0f161d;
-        --panel: #182430;
-        --ink: #eaf0f5;
-        --muted: #93a1af;
-        --line: #2a3a49;
-        --user: #e8a317;
-        --user-ink: #14202b;
-      }
-    }
-    * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; }
-    body {
-      font-family: "Mukta", system-ui, -apple-system, "Segoe UI", sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      display: flex;
-      flex-direction: column;
-      padding-top: env(safe-area-inset-top, 0px);
-    }
-    .hidden { display: none !important; }
-
-    header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--panel);
-    }
-    header h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: .2px; }
-    #listenBtn {
-      border: 1px solid var(--line); background: transparent; color: var(--ink);
-      border-radius: 999px; padding: 6px 12px; font: inherit; cursor: pointer;
-    }
-
-    main { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
-    #welcome { margin: auto; padding: 24px; text-align: center; max-width: 360px; }
-    #welcome h2 { font-size: 26px; margin: 0 0 8px; font-weight: 800; }
-    #welcome p { margin: 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
-
-    #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { display: flex; }
-    .msg.user { justify-content: flex-end; }
-    .bubble {
-      max-width: min(82%, 560px); padding: 10px 14px; border-radius: 16px;
-      line-height: 1.5; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere;
-    }
-    .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
-    .msg.user .bubble { background: var(--user); color: var(--user-ink); border-bottom-right-radius: 4px; }
-
-    #soundPopup {
-      position: absolute; right: 12px; top: 8px; display: none; gap: 8px;
-      background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px;
-    }
-    #soundPopup button {
-      border: 0; background: var(--bg); color: var(--ink); border-radius: 999px;
-      padding: 6px 12px; font: inherit; cursor: pointer;
-    }
-    #soundPopup button:disabled { opacity: .4; cursor: default; }
-
-    footer { position: relative; padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); background: var(--panel); border-top: 1px solid var(--line); }
-    .composer { display: flex; align-items: flex-end; gap: 8px; }
-    .composer button.icon {
-      flex: none; width: 42px; height: 42px; border-radius: 50%;
-      border: 1px solid var(--line); background: transparent; color: var(--ink);
-      font-size: 22px; line-height: 1; cursor: pointer;
-    }
-    #sendBtn { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 800; }
-    #sendBtn:disabled { opacity: .5; }
-    #promptInput {
-      flex: 1; resize: none; max-height: 140px; min-height: 42px; padding: 9px 14px;
-      border-radius: 21px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
-      font: inherit; font-size: 16px; outline: none;
-    }
-    #promptInput:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-    #attachMenu {
-      position: absolute; left: 12px; bottom: calc(64px + env(safe-area-inset-bottom, 0px));
-      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
-      padding: 8px; display: flex; flex-direction: column; gap: 4px; min-width: 190px;
-      box-shadow: 0 8px 24px rgba(0,0,0,.18);
-    }
-    #attachMenu button {
-      display: flex; align-items: center; gap: 10px; border: 0; background: transparent;
-      color: var(--ink); font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px;
-      cursor: pointer; text-align: left;
-    }
-    #attachMenu button:hover { background: var(--bg); }
-    #closeAttachMenu { color: var(--muted) !important; }
-
-    input[type="file"] { display: none; }
-  </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RAM GPT 🕉️</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
 </head>
 <body>
-  <header>
-    <h1>RAM AI</h1>
-    <button id="listenBtn" type="button">🔊 Suno</button>
+
+<div class="app">
+
+  <!-- ================= HEADER ================= -->
+  <header class="header">
+    <div class="logo">🕉️ RAM GPT</div>
+    <div class="header-btns">
+      <button id="toolBtn" title="Tools dabao">🧰</button>
+      <button id="clearBtn" title="New Chat">🗑️</button>
+    </div>
   </header>
 
-  <main>
-    <div id="soundPopup">
-      <button id="stopSoundBtn" type="button">⏸ Roko</button>
-      <button id="resumeSoundBtn" type="button" disabled>▶ Chalao</button>
+  <!-- ================= TAB BAR ================= -->
+  <nav class="tabs hidden" id="tabBar">
+    <button class="tab active" data-tab="chat">💬 Chat</button>
+    <button class="tab" data-tab="runner">💻 Code</button>
+    <button class="tab" data-tab="editor">🖼️ Photo</button>
+    <button class="tab" data-tab="media">🎵 Media</button>
+  </nav>
+
+  <!-- ================= CHAT PAGE ================= -->
+  <main id="page-chat" class="page active">
+    <div id="chatBox" class="chat-box">
+      <div class="welcome">
+        <h2>🙏 Namaste!</h2>
+        <p>Main <b>RAM GPT</b> hun — coding, hacking knowledge,<br>editing, baat-cheet... kuch bhi pucho,<br>apni bhasha mein! 😊</p>
+      </div>
     </div>
 
-    <section id="welcome">
-      <h2>Namaste, main RAM AI hoon</h2>
-      <p>Kuch bhi poocho, photo bhejo, ya bolo "ek image banao".</p>
-    </section>
+    <div id="typing" class="typing hidden">
+      <span></span><span></span><span></span>
+    </div>
 
-    <div id="messages" aria-live="polite"></div>
+    <footer class="input-area">
+      <div class="input-row">
+        <button id="micBtn" title="Bol ke likho">🎤</button>
+        <textarea id="userInput" rows="1" placeholder="Likho ya bolo... (Enter = Send)"></textarea>
+        <button id="sendBtn">➤</button>
+      </div>
+    </footer>
   </main>
 
-  <footer>
-    <div id="attachMenu" class="hidden">
-      <button id="photoBtn" type="button">🖼️ Photo chuno</button>
-      <button id="videoBtn" type="button">🎬 Video chuno</button>
-      <button id="closeAttachMenu" type="button">Band karo</button>
+  <!-- ================= CODE RUNNER PAGE ================= -->
+  <main id="page-runner" class="page">
+    <div class="runner-tabs">
+      <select id="codeLang">
+        <option value="web">🌐 HTML + CSS + JS (Live)</option>
+        <option value="js">⚙️ JavaScript (Console)</option>
+        <option value="other">🐍 Python/C++ (Guide)</option>
+      </select>
+      <button id="runBtn" class="green-btn">▶ Run</button>
+    </div>
+    <textarea id="codeArea" spellcheck="false"
+      placeholder="// Yahan code likho ya paste karo..."></textarea>
+    <div class="output-label">📤 Output:</div>
+    <iframe id="previewFrame" sandbox="allow-scripts allow-modals"></iframe>
+    <pre id="consoleOut" class="hidden"></pre>
+  </main>
+
+  <!-- ================= PHOTO EDITOR PAGE ================= -->
+  <main id="page-editor" class="page">
+    <label for="imgUpload" class="upload-box">📷 Photo Upload Karo (tap)</label>
+    <input type="file" id="imgUpload" accept="image/*" hidden>
+
+    <canvas id="editCanvas"></canvas>
+
+    <div class="edit-controls">
+      <label>Brightness 🔆 <input type="range" id="brightRange" min="0" max="200" value="100"></label>
+      <label>Contrast ◐ <input type="range" id="contrastRange" min="0" max="200" value="100"></label>
+      <label>Saturate 🎨 <input type="range" id="satRange" min="0" max="300" value="100"></label>
+      <label>Blur 🌫️ <input type="range" id="blurRange" min="0" max="10" value="0"></label>
     </div>
 
-    <div class="composer">
-      <button id="attachBtn" class="icon" type="button" aria-label="Attach">+</button>
-      <textarea id="promptInput" rows="1" placeholder="Yahan likho..."></textarea>
-      <button id="micBtn" class="icon" type="button" aria-label="Bol kar likho">🎤</button>
-      <button id="sendBtn" class="icon" type="button" aria-label="Bhejo">➤</button>
+    <div class="edit-filters">
+      <button data-filter="none">Original</button>
+      <button data-filter="grayscale">🖤 Gray</button>
+      <button data-filter="sepia">🌅 Sepia</button>
+      <button data-filter="invert">🔄 Invert</button>
+      <button data-filter="vintage">🎞️ Vintage</button>
     </div>
 
-    <input id="photoInput" type="file" accept="image/*" />
-    <input id="videoInput" type="file" accept="video/*" />
-  </footer>
+    <button id="downloadImg" class="green-btn full-btn">⬇️ Download Photo</button>
+  </main>
 
-  <script src="app.js"></script>
+  <!-- ================= MEDIA LAB PAGE (AUDIO/VIDEO) ================= -->
+  <main id="page-media" class="page">
+    <label for="mediaUpload" class="upload-box">🎵🎬 Audio/Video Upload Karo (tap)</label>
+    <input type="file" id="mediaUpload" accept="audio/*,video/*" hidden>
+
+    <!-- VIDEO -->
+    <video id="vidPlayer" controls playsinline class="hidden"></video>
+
+    <!-- AUDIO -->
+    <audio id="audPlayer" controls class="hidden"></audio>
+
+    <!-- CONTROLS -->
+    <div class="media-controls">
+      <label>Speed ⚡
+        <select id="speedSel">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2x</option>
+        </select>
+      </label>
+      <label>Volume 🔊
+        <input type="range" id="volRange" min="0" max="100" value="100">
+      </label>
+    </div>
+
+    <div class="edit-filters" id="vidFilters">
+      <button data-vf="none">Normal</button>
+      <button data-vf="grayscale(1)">🖤 Gray</button>
+      <button data-vf="sepia(0.9)">🌅 Sepia</button>
+      <button data-vf="invert(1)">🔄 Invert</button>
+      <button data-vf="saturate(2)">🌈 Pop</button>
+      <button data-vf="blur(3px)">🌫️ Blur</button>
+    </div>
+
+    <div class="media-btns">
+      <button id="snapshotBtn" class="green-btn">📸 Video Se Photo</button>
+      <button id="recordBtn" class="rec-btn">🎙️ Recording Start</button>
+    </div>
+
+    <canvas id="snapCanvas" class="hidden"></canvas>
+    <div id="recStatus" class="rec-status hidden">🔴 Recording...</div>
+  </main>
+
+</div>
+
+<script src="app.js"></script>
 </body>
 </html>
